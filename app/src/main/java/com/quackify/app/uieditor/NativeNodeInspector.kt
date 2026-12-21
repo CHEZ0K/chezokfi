@@ -9,11 +9,14 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityNodeProvider
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 
 /**
- * Snapshot of one live Android / Jetpack Compose UI node for tap-to-inspect editing.
+ * Snapshot of one live Jetpack Compose or Android View node for tap-to-inspect editing.
  */
 class TreeNode(
     val info: InspectedNodeInfo,
@@ -25,15 +28,11 @@ class TreeNode(
 object NativeNodeInspector {
 
     const val EDITOR_TAG_PREFIX = "QUI_EDITOR_OVERLAY"
-    private const val MAX_NODES = 1200
-    private const val MAX_DEPTH = 40
+    private const val MAX_NODES = 2000
+    private const val MAX_DEPTH = 60
 
     fun captureTree(activity: Activity): List<TreeNode> {
         val decor = activity.window?.decorView ?: return emptyList()
-        val rootLoc = IntArray(2)
-        decor.getLocationOnScreen(rootLoc)
-        val offsetX = rootLoc[0]
-        val offsetY = rootLoc[1]
         val screenW = decor.width.takeIf { it > 0 } ?: 1080
         val screenH = decor.height.takeIf { it > 0 } ?: 2400
 
@@ -41,29 +40,101 @@ object NativeNodeInspector {
         val visibleTexts = mutableListOf<String>()
         val visitedCount = IntArray(1)
 
+        fun walkSemantics(node: SemanticsNode, parent: TreeNode?, depth: Int) {
+            if (visitedCount[0] >= MAX_NODES || depth > MAX_DEPTH) return
+
+            val config = node.config
+            val cdList = config.getOrNull(SemanticsProperties.ContentDescription)
+            val cd = cdList?.firstOrNull()?.trim().orEmpty()
+            val text = config.getOrNull(SemanticsProperties.Text)
+                ?.joinToString(" ") { it.text }
+                ?.trim()
+                .orEmpty()
+
+            // Completely skip our own floating UI editor overlay subtree
+            if (cd.startsWith(EDITOR_TAG_PREFIX) || text.startsWith(EDITOR_TAG_PREFIX)) {
+                return
+            }
+
+            val testTag = config.getOrNull(SemanticsProperties.TestTag)?.trim().orEmpty()
+            val role = config.getOrNull(SemanticsProperties.Role)?.toString().orEmpty()
+            val isClickable = config.getOrNull(SemanticsActions.OnClick) != null
+            val isScrollable = config.getOrNull(SemanticsActions.ScrollBy) != null ||
+                config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null ||
+                config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange) != null
+
+            val bounds = node.boundsInWindow
+            val nodeRect = NodeRect(
+                left = bounds.left.toInt().coerceIn(0, screenW),
+                top = bounds.top.toInt().coerceIn(0, screenH),
+                right = bounds.right.toInt().coerceIn(0, screenW),
+                bottom = bounds.bottom.toInt().coerceIn(0, screenH)
+            )
+
+            if (text.isNotBlank()) visibleTexts.add(text)
+            if (cd.isNotBlank()) visibleTexts.add(cd)
+
+            val hasMeaning = text.isNotBlank() ||
+                cd.isNotBlank() ||
+                testTag.isNotBlank() ||
+                role.isNotBlank() ||
+                isClickable ||
+                isScrollable ||
+                node.children.isNotEmpty()
+
+            var currentParent = parent
+            if (nodeRect.width >= 4 && nodeRect.height >= 4 && hasMeaning) {
+                visitedCount[0]++
+                val className = when {
+                    role.isNotBlank() -> role
+                    isClickable -> "Clickable"
+                    isScrollable -> "Scrollable"
+                    text.isNotBlank() -> "Text"
+                    cd.isNotBlank() -> "Image/Icon"
+                    else -> "Box"
+                }
+                val treeNode = TreeNode(
+                    info = InspectedNodeInfo(
+                        rect = nodeRect,
+                        className = className,
+                        text = text,
+                        contentDescription = cd,
+                        resourceId = testTag,
+                        isClickable = isClickable,
+                        isScrollable = isScrollable,
+                        depth = depth,
+                        parentChain = "",
+                        screenHint = "",
+                        sourceFileHint = ""
+                    ),
+                    parent = parent
+                )
+                parent?.children?.add(treeNode)
+                allNodes.add(treeNode)
+                currentParent = treeNode
+            }
+
+            // Walk Compose children in visual order
+            for (child in node.children) {
+                walkSemantics(child, currentParent, depth + 1)
+            }
+        }
+
         fun walkView(view: View, parent: TreeNode?, depth: Int) {
             if (visitedCount[0] >= MAX_NODES || depth > MAX_DEPTH) return
             if (view.visibility != View.VISIBLE || view.alpha <= 0.01f) return
             val cd = view.contentDescription?.toString().orEmpty()
             if (cd.startsWith(EDITOR_TAG_PREFIX)) return
 
-            val provider = view.accessibilityNodeProvider
-            if (provider != null) {
-                walkVirtualNode(
-                    provider = provider,
-                    nodeId = AccessibilityNodeProvider.HOST_VIEW_ID,
-                    parent = parent,
-                    depth = depth,
-                    offsetX = offsetX,
-                    offsetY = offsetY,
-                    screenW = screenW,
-                    screenH = screenH,
-                    visitedCount = visitedCount,
-                    allNodes = allNodes,
-                    visibleTexts = visibleTexts,
-                    visitedIds = HashSet()
-                )
-                return
+            // Directly inspect Jetpack Compose semantics tree (public API, works in R8 release!)
+            if (view is RootForTest) {
+                val rootSemantics = runCatching {
+                    view.semanticsOwner.unmergedRootSemanticsNode
+                }.getOrNull()
+                if (rootSemantics != null) {
+                    walkSemantics(rootSemantics, parent, depth)
+                    return
+                }
             }
 
             val rect = Rect()
@@ -76,7 +147,6 @@ object NativeNodeInspector {
             )
             if (nodeRect.width <= 1 || nodeRect.height <= 1) return
 
-            val text = ""
             val resId = runCatching {
                 if (view.id != View.NO_ID) view.resources.getResourceEntryName(view.id) else ""
             }.getOrDefault("")
@@ -87,7 +157,7 @@ object NativeNodeInspector {
                 info = InspectedNodeInfo(
                     rect = nodeRect,
                     className = view.javaClass.name,
-                    text = text,
+                    text = "",
                     contentDescription = cd,
                     resourceId = resId,
                     isClickable = view.isClickable,
@@ -137,127 +207,20 @@ object NativeNodeInspector {
         return result
     }
 
-    private fun walkVirtualNode(
-        provider: AccessibilityNodeProvider,
-        nodeId: Int,
-        parent: TreeNode?,
-        depth: Int,
-        offsetX: Int,
-        offsetY: Int,
-        screenW: Int,
-        screenH: Int,
-        visitedCount: IntArray,
-        allNodes: MutableList<TreeNode>,
-        visibleTexts: MutableList<String>,
-        visitedIds: MutableSet<Int>
-    ) {
-        if (visitedCount[0] >= MAX_NODES || depth > MAX_DEPTH) return
-        if (!visitedIds.add(nodeId)) return
-
-        val a11y: AccessibilityNodeInfo = try {
-            provider.createAccessibilityNodeInfo(nodeId)
-        } catch (_: Throwable) {
-            null
-        } ?: return
-
-        try {
-            val cd = a11y.contentDescription?.toString()?.trim().orEmpty()
-            val text = a11y.text?.toString()?.trim().orEmpty()
-            if (cd.startsWith(EDITOR_TAG_PREFIX) || text.startsWith(EDITOR_TAG_PREFIX)) {
-                return
-            }
-
-            val screenBounds = Rect()
-            a11y.getBoundsInScreen(screenBounds)
-            val nodeRect = NodeRect(
-                left = (screenBounds.left - offsetX).coerceIn(0, screenW),
-                top = (screenBounds.top - offsetY).coerceIn(0, screenH),
-                right = (screenBounds.right - offsetX).coerceIn(0, screenW),
-                bottom = (screenBounds.bottom - offsetY).coerceIn(0, screenH)
-            )
-
-            val resId = a11y.viewIdResourceName?.trim().orEmpty()
-            val className = a11y.className?.toString().orEmpty()
-
-            if (text.isNotBlank()) visibleTexts.add(text)
-            if (cd.isNotBlank()) visibleTexts.add(cd)
-
-            var currentParent = parent
-            if (a11y.isVisibleToUser && nodeRect.width > 1 && nodeRect.height > 1) {
-                visitedCount[0]++
-                val treeNode = TreeNode(
-                    info = InspectedNodeInfo(
-                        rect = nodeRect,
-                        className = className,
-                        text = text,
-                        contentDescription = cd,
-                        resourceId = resId,
-                        isClickable = a11y.isClickable,
-                        isScrollable = a11y.isScrollable,
-                        depth = depth,
-                        parentChain = "",
-                        screenHint = "",
-                        sourceFileHint = ""
-                    ),
-                    parent = parent
-                )
-                parent?.children?.add(treeNode)
-                allNodes.add(treeNode)
-                currentParent = treeNode
-            }
-
-            // Traverse virtual children via extras/reflection (safe across API levels)
-            val childCount = a11y.childCount
-            if (childCount > 0) {
-                for (i in 0 until childCount) {
-                    val childId = extractVirtualChildId(a11y, i) ?: continue
-                    walkVirtualNode(
-                        provider = provider,
-                        nodeId = childId,
-                        parent = currentParent,
-                        depth = depth + 1,
-                        offsetX = offsetX,
-                        offsetY = offsetY,
-                        screenW = screenW,
-                        screenH = screenH,
-                        visitedCount = visitedCount,
-                        allNodes = allNodes,
-                        visibleTexts = visibleTexts,
-                        visitedIds = visitedIds
-                    )
-                }
-            }
-        } finally {
-            @Suppress("DEPRECATION")
-            runCatching { a11y.recycle() }
-        }
-    }
-
-    private fun extractVirtualChildId(info: AccessibilityNodeInfo, index: Int): Int? {
-        return try {
-            val method = AccessibilityNodeInfo::class.java.getMethod("getChildId", Int::class.javaPrimitiveType)
-            val packed = method.invoke(info, index) as? Long ?: return null
-            // Android packs virtualDescendantId in the upper 32 bits of the long node id.
-            val virtualId = (packed ushr 32).toInt()
-            virtualId
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
     fun hitTest(nodes: List<TreeNode>, x: Float, y: Float, rootArea: Long): TreeNode? {
+        val maxSelectableArea = (rootArea * 0.88f).toLong()
         val candidates = nodes.filter { node ->
             val r = node.info.rect
-            r.width >= 6 && r.height >= 6 && r.contains(x, y) && r.area() < (rootArea * 0.98f).toLong()
+            r.width >= 6 && r.height >= 6 && r.contains(x, y) && r.area() < maxSelectableArea
         }
-        if (candidates.isEmpty()) return nodes.firstOrNull { it.info.rect.contains(x, y) }
+        if (candidates.isEmpty()) return null
 
-        // Prefer smallest meaningful node, breaking ties by deeper nesting and text/clickable info.
+        // Prefer smallest meaningful node, breaking ties by deeper nesting and interactive/text info.
         return candidates.minWithOrNull(
             compareBy<TreeNode>(
                 { it.info.rect.area() },
-                { if (it.info.text.isNotBlank() || it.info.contentDescription.isNotBlank() || it.info.isClickable) 0 else 1 },
-                { -it.info.depth }
+                { -it.info.depth },
+                { if (it.info.text.isNotBlank() || it.info.contentDescription.isNotBlank() || it.info.resourceId.isNotBlank() || it.info.isClickable) 0 else 1 }
             )
         )
     }

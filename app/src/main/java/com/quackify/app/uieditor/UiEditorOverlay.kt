@@ -186,9 +186,10 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
 
         // 1. Live background-colored preview masks for all queued [DEL] items
         if (showMasks) {
+            val maxMaskArea = (rootArea * 0.90f).toLong()
             queue.filter { it.type == EditItemType.DELETE }.forEach { item ->
                 val r = item.node.rect
-                if (r.width > 0 && r.height > 0) {
+                if (r.width > 0 && r.height > 0 && r.area() < maxMaskArea) {
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(r.left, r.top) }
@@ -483,6 +484,10 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                             if (mode == EditorMode.DELETE) {
                                 val act = activity
                                 val info = current.info
+                                if (info.rect.area() >= (rootArea * 0.90f).toLong()) {
+                                    showToast("Нельзя скрыть весь экран целиком — нажмите «↓ Вглубь» или выберите элемент поменьше")
+                                    return@onPrimaryAction
+                                }
                                 val commitMask: (Int) -> Unit = { colorArgb ->
                                     queue.add(
                                         UiEditItem(
