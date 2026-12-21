@@ -65,7 +65,7 @@ object UpdateChecker {
             val version = tag.substringBefore("-b")
             Release(
                 tag = tag,
-                url = "$DOWNLOAD_BASE/$tag/Quackify-$version-$flavor-release.apk",
+                url = "$DOWNLOAD_BASE/$tag/chezokfi-$version-$flavor-release.apk",
                 notes = "",
             )
         } finally {

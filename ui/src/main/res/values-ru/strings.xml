@@ -303,7 +303,7 @@
     <string name="about">О приложении</string>
     <string name="app_links">Ссылки приложения</string>
     <string name="open_app_links">Открыть ссылки приложения</string>
-    <string name="open_app_links_subtitle">Выберите, когда ссылки Spotify открываются в Quackify</string>
+    <string name="open_app_links_subtitle">Выберите, когда ссылки Spotify открываются в chezokfi</string>
     <string name="version">Версия</string>
     <string name="latest_version">Последняя версия</string>
     <string name="update_available">Доступно обновление</string>
@@ -710,8 +710,8 @@
     <string name="public_playlist">Открытый плейлист</string>
     <string name="private_playlist">Закрытый плейлист</string>
     <string name="public_playlists">Открытые плейлисты</string>
-    <string name="quackify">Quackify</string>
-    <string name="quackify_is_a_native_android_music_client_built">Quackify — нативный музыкальный клиент для Android на Jetpack Compose, продолжающий проект SpotiDuck.</string>
+    <string name="quackify">chezokfi</string>
+    <string name="quackify_is_a_native_android_music_client_built">chezokfi — открытый (GPL-3.0) нативный музыкальный клиент для Android с визуальным UI-редактором, форк Quackify (23fpsz) и SpotiDuck.</string>
     <string name="ratings_and_reviews">Оценки и отзывы</string>
     <string name="remove_as_contributor">Убрать из участников</string>
     <string name="remove_from_folder">Убрать из папки</string>
@@ -823,7 +823,7 @@
     <string name="not_following_anyone">Ни на кого не подписан</string>
     <string name="beta">BETA</string>
     <string name="gapless_warning">Бесшовное воспроизведение ещё не оптимизировано и может расходовать много квоты лицензионных ключей.</string>
-    <string name="copyright">© 2026 Quackify Team</string>
+    <string name="copyright">GPL-3.0 Copyleft · chezokfi (на основе Quackify, 23fpsz)</string>
     <string name="will_be_deleted_from_library">" будет удалён из Вашей медиатеки."</string>
     <string name="will_be_deleted_playlists_stay">" будет удалён. Плейлисты внутри останутся в Вашей медиатеке."</string>
     <string name="will_be_deleted_followers_lose_access">" будет удалён из Вашей медиатеки, и Ваши подписчики потеряют доступ."</string>
@@ -919,13 +919,13 @@
     <string name="presence_manual_checking">Проверяем аккаунт…</string>
     <string name="presence_manual_invalid">Эти данные сессии не подошли. Убедитесь, что это актуальные данные сессии, а не OAuth-код.</string>
     <string name="presence_preview_caption">Предпросмотр — карточка, которую видят друзья</string>
-    <string name="presence_preview_name">Quackify</string>
+    <string name="presence_preview_name">chezokfi</string>
     <string name="presence_preview_details">Notion</string>
     <string name="presence_preview_state">The Rare Occasions</string>
     <string name="presence_preview_large_text">Notion</string>
     <string name="presence_preview_elapsed">01:23 прошло</string>
-    <string name="presence_preview_button">Слушать в Quackify</string>
-    <string name="presence_preview_button_get">Получить Quackify</string>
+    <string name="presence_preview_button">Слушать в chezokfi</string>
+    <string name="presence_preview_button_get">Получить chezokfi</string>
     <string name="presence_preview_idle">Сейчас ничего не воспроизводится</string>
     <string name="discord_presence">Активность в профиле</string>
     <string name="share_what_you_re_listening_to_on_your">Публикуйте то, что вы слушаете, в связанном аккаунте чата</string>
@@ -969,7 +969,7 @@
     <string name="lastfm_connecting">Подключение...</string>
     <string name="lastfm_finish_connection">Завершить подключение</string>
     <string name="lastfm_connect">Подключиться к Last.fm</string>
-    <string name="lastfm_browser_authorization_instructions">Разрешите доступ в браузере, вернитесь в Quackify и нажмите «Завершить подключение».</string>
+    <string name="lastfm_browser_authorization_instructions">Разрешите доступ в браузере, вернитесь в chezokfi и нажмите «Завершить подключение».</string>
     <string name="lastfm_auth_success">Успешно подключено к Last.fm.</string>
     <string name="lastfm_token_missing">Last.fm не предоставил токен.</string>
     <string name="lastfm_auth_failed">Не удалось пройти аутентификацию Last.fm.</string>
@@ -981,7 +981,7 @@
     <string name="lastfm_now_playing">Сейчас играет</string>
     <string name="lastfm_now_playing_description">Показывать текущий трек на Last.fm</string>
     <string name="lastfm_sync_likes">Синхронизация лайков</string>
-    <string name="lastfm_sync_likes_description">Отмечать треки любимыми на Last.fm, когда ставите лайк в Quackify</string>
+    <string name="lastfm_sync_likes_description">Отмечать треки любимыми на Last.fm, когда ставите лайк в chezokfi</string>
     <string name="lastfm_scrobble_threshold">Порог скробблинга</string>
     <string name="lastfm_scrobble_threshold_description">Скробблить после прослушивания этой доли трека</string>
     <string name="presence_reconnect_started">Переподключение к вашему профилю…</string>

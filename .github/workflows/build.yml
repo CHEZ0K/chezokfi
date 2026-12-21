@@ -1,4 +1,4 @@
-name: Build Quackify
+name: Build chezokfi
 
 on:
   push:
@@ -167,7 +167,7 @@ jobs:
       - name: Upload Spotify Island Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Spotify-Release
+          name: chezokfi-Spotify-Release
           path: apk_output/*spotify*release*.apk
           if-no-files-found: ignore
           retention-days: 14
@@ -175,7 +175,7 @@ jobs:
       - name: Upload Apple Island Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Apple-Release
+          name: chezokfi-Apple-Release
           path: apk_output/*apple*release*.apk
           if-no-files-found: ignore
           retention-days: 14
@@ -183,7 +183,7 @@ jobs:
       - name: Upload Standard Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Standard-Debug
+          name: chezokfi-Standard-Debug
           path: apk_output/*standard*debug*.apk
           if-no-files-found: ignore
           retention-days: 14
@@ -191,7 +191,7 @@ jobs:
       - name: Upload Spotify Island Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Spotify-Debug
+          name: chezokfi-Spotify-Debug
           path: apk_output/*spotify*debug*.apk
           if-no-files-found: ignore
           retention-days: 14
@@ -199,7 +199,7 @@ jobs:
       - name: Upload Apple Island Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Apple-Debug
+          name: chezokfi-Apple-Debug
           path: apk_output/*apple*debug*.apk
           if-no-files-found: ignore
           retention-days: 14
@@ -207,7 +207,7 @@ jobs:
       - name: Upload Checksums
         uses: actions/upload-artifact@v4
         with:
-          name: Quackify-Checksums
+          name: chezokfi-Checksums
           path: apk_output/sha256_checksums.txt
           if-no-files-found: ignore
           retention-days: 14
@@ -222,7 +222,7 @@ jobs:
           fi
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           TAG="v${VERSION_NAME}-b${{ github.run_number }}-${SHORT_SHA}"
-          TITLE="Quackify v${VERSION_NAME} (Draft #${{ github.run_number }})"
+          TITLE="chezokfi v${VERSION_NAME} (#${{ github.run_number }})"
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "title=$TITLE" >> "$GITHUB_OUTPUT"

@@ -145,11 +145,11 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["appName"] = "Quackify β"
+            manifestPlaceholders["appName"] = "chezokfi β"
             signingConfig = releaseSigning
         }
         release {
-            manifestPlaceholders["appName"] = "Quackify"
+            manifestPlaceholders["appName"] = "chezokfi"
             signingConfig = releaseSigning
             isMinifyEnabled = true
             isShrinkResources = true
@@ -199,7 +199,7 @@ androidComponents {
         )
         variant.outputs.forEach { output ->
             if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
-                val appName = "Quackify"
+                val appName = "chezokfi"
                 val versionName = android.defaultConfig.versionName ?: "1.0.0"
                 val flavor = variant.flavorName ?: "standard"
                 val type = variant.buildType ?: "debug"

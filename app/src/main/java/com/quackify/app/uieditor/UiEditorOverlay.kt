@@ -655,7 +655,7 @@ private fun EditorControlPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Quackify UI Editor", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("chezokfi UI Editor", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     text = "✕",
                     color = TextSecondary,

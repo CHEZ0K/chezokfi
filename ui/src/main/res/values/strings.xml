@@ -4,7 +4,7 @@
     <string name="about">About</string>
     <string name="app_links">App links</string>
     <string name="open_app_links">Open app links</string>
-    <string name="open_app_links_subtitle">Choose when Spotify links open in Quackify</string>
+    <string name="open_app_links_subtitle">Choose when Spotify links open in chezokfi</string>
     <string name="debug">Debug</string>
     <string name="developer_tools_and_diagnostics">Developer tools and diagnostics</string>
     <string name="debug_unlocked">Debug unlocked</string>
@@ -343,12 +343,12 @@
     <string name="presence_manual_checking">Looking the account up…</string>
     <string name="presence_manual_invalid">That credential did not check out. Make sure it is a current session credential, not an OAuth code.</string>
     <string name="presence_preview_caption">Preview — the card your friends see</string>
-    <string name="presence_preview_name">Quackify</string>
+    <string name="presence_preview_name">chezokfi</string>
     <string name="presence_preview_details">Notion</string>
     <string name="presence_preview_state">The Rare Occasions</string>
     <string name="presence_preview_large_text">Notion</string>
-    <string name="presence_preview_button">Listen on Quackify</string>
-    <string name="presence_preview_button_get">Get Quackify</string>
+    <string name="presence_preview_button">Listen on chezokfi</string>
+    <string name="presence_preview_button_get">Get chezokfi</string>
     <string name="presence_preview_idle">Nothing playing right now</string>
     <string name="discord_presence">Profile activity</string>
     <string name="share_what_you_re_listening_to_on_your">Share what you\'re listening to on your linked chat account</string>
@@ -524,8 +524,8 @@
     <string name="public_playlist">Public playlist</string>
     <string name="private_playlist">Private playlist</string>
     <string name="public_playlists">Public playlists</string>
-    <string name="quackify">Quackify</string>
-    <string name="quackify_is_a_native_android_music_client_built">Quackify is a native Android music client built with Jetpack Compose, continuing the SpotiDuck project.</string>
+    <string name="quackify">chezokfi</string>
+    <string name="quackify_is_a_native_android_music_client_built">chezokfi is an open-source (GPL-3.0) native Android music client with a visual UI editor, forked from Quackify (23fpsz) and SpotiDuck.</string>
     <string name="queue">Queue</string>
     <string name="queue_reordered">Queue reordered</string>
     <string name="queue_cleared">Queue cleared</string>
@@ -824,7 +824,7 @@
     <string name="up_to_date">Up to date</string>
     <string name="update_check_failed">Check failed</string>
     <string name="not_signed_in">Not signed in</string>
-    <string name="copyright">© 2026 Quackify Team</string>
+    <string name="copyright">GPL-3.0 Copyleft · chezokfi (based on Quackify by 23fpsz)</string>
     <string name="link_copied">Link copied</string>
     <string name="version_copied">Version copied</string>
     <string name="export_my_sp_dc">Export my current account sp_dc</string>
@@ -1030,7 +1030,7 @@
     <string name="lastfm_connecting">Connecting...</string>
     <string name="lastfm_finish_connection">Finish connection</string>
     <string name="lastfm_connect">Connect to Last.fm</string>
-    <string name="lastfm_browser_authorization_instructions">Approve access in your browser, return to Quackify, then tap Finish connection.</string>
+    <string name="lastfm_browser_authorization_instructions">Approve access in your browser, return to chezokfi, then tap Finish connection.</string>
     <string name="lastfm_auth_success">Successfully connected to Last.fm.</string>
     <string name="lastfm_token_missing">Last.fm did not provide a token.</string>
     <string name="lastfm_auth_failed">Last.fm authentication failed.</string>
@@ -1042,7 +1042,7 @@
     <string name="lastfm_now_playing">Now Playing</string>
     <string name="lastfm_now_playing_description">Show the track currently playing on Last.fm</string>
     <string name="lastfm_sync_likes">Sync Likes</string>
-    <string name="lastfm_sync_likes_description">Love or unlove tracks on Last.fm when you like or unlike them in Quackify</string>
+    <string name="lastfm_sync_likes_description">Love or unlove tracks on Last.fm when you like or unlike them in chezokfi</string>
     <string name="lastfm_scrobble_threshold">Scrobble threshold</string>
     <string name="lastfm_scrobble_threshold_description">Scrobble after this percentage of the track has played</string>
     <string name="lastfm_api_credentials_header">API credentials</string>

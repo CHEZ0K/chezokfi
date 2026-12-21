@@ -52,10 +52,10 @@ object UiSpecExporter {
         fun Int.toDp(): Int = (this / density.coerceAtLeast(1f)).toInt()
 
         return buildString {
-            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ / АВТОСБОРКИ (Quackify Native UI)")
+            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ / АВТОСБОРКИ (chezokfi Native UI)")
             appendLine()
             appendLine(
-                "Роль: эксперт по Kotlin + Jetpack Compose в проекте Quackify (`com.quackify.app`)."
+                "Роль: эксперт по Kotlin + Jetpack Compose в проекте chezokfi (`com.quackify.app`)."
             )
             appendLine(
                 "Задача: внести ВСЕ перечисленные ниже правки прямо в исходники `.kt` " +
@@ -69,7 +69,7 @@ object UiSpecExporter {
             appendLine("3. Всегда проверяй компиляцию модулей `:ui` и `:app` и запускай `build.yml` (`assembleStandardDebug` или `assembleRelease`).")
             appendLine()
             appendLine("## Контекст устройства")
-            appendLine("- Приложение: Quackify v$appVersion")
+            appendLine("- Приложение: chezokfi v$appVersion")
             appendLine("- Экран: ${screenWidthPx}x${screenHeightPx}px (density: ${"%.2f".format(Locale.US, density)})")
             appendLine("- Дата: $now")
             appendLine()

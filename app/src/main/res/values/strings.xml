@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">Quackify</string>
+    <string name="app_name">chezokfi</string>
     <string name="custom_spdc_startup_toast">Running on a custom sp_dc session (%1$d bytes)</string>
     <string name="sp_dc_startup_checking">Checking the custom sp_dc session…</string>
     <string name="sp_dc_invalid_eyebrow">Session invalid</string>
     <string name="sp_dc_invalid_title">That sp_dc is no longer valid</string>
     <string name="sp_dc_invalid_body">The custom sp_dc kept from Settings &gt; Debug was rejected by the server, so the app can\'t sign in with it.</string>
     <string name="sp_dc_invalid_login">Log in again</string>
-    <string name="widget_4x1_label">Quackify 4x1</string>
-    <string name="widget_3x2_label">Quackify 3x2</string>
-    <string name="widget_3x3_label">Quackify 3x3</string>
+    <string name="widget_4x1_label">chezokfi 4x1</string>
+    <string name="widget_3x2_label">chezokfi 3x2</string>
+    <string name="widget_3x3_label">chezokfi 3x3</string>
     <string name="widget_4x1_desc">Playback bar with cover, like and controls</string>
     <string name="widget_3x2_desc">Playback card with cover, progress and controls</string>
     <string name="widget_3x3_desc">Large playback card with big cover and controls</string>
