@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude
+        domain="sharedpref"
+        path="lastfm_secure.xml" />
+    <exclude
+        domain="sharedpref"
+        path="quackify_secure.xml" />
+    <exclude
+        domain="sharedpref"
+        path="quackify.presence.xml" />
+    <exclude
+        domain="sharedpref"
+        path="quackify_ui_editor_secure.xml" />
+</full-backup-content>

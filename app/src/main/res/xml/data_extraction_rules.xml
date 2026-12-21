@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="sharedpref"
+            path="lastfm_secure.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify_secure.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify.presence.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify_ui_editor_secure.xml" />
+    </cloud-backup>
+
+    <device-transfer>
+        <exclude
+            domain="sharedpref"
+            path="lastfm_secure.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify_secure.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify.presence.xml" />
+        <exclude
+            domain="sharedpref"
+            path="quackify_ui_editor_secure.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Track downloads ride a data-sync foreground service so a flight
+         survives the app leaving the screen; their progress posts as
+         ordinary notifications on Android 13+, and the pre-scoped-storage
+         years write into the public Downloads folder directly. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:ignore="ScopedStorage" />
+    <!-- Reading the shared Downloads folder for the Local Files restore:
+         MediaStore only shows rows this install contributed, and the file
+         API stays locked out of the public folders, until the read grant
+         stands — a reinstall's own downloads are invisible otherwise. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- The connect sheet reads the paired sink's class of device so the
+         bluetooth row can wear the right shape (headset, car, speaker)
+         instead of one fixed glyph; the grant is asked for only while a
+         bluetooth sink is actually connected. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+
+    <application
+        android:allowBackup="true"
+        android:hardwareAccelerated="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="${appName}"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Quackify">
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="${appName}"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Quackify"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="spotify" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" android:host="open.spotify.com" />
+                <data android:scheme="https" android:host="open.spotify.com" />
+                <data android:scheme="https" android:host="play.spotify.com" />
+                <data android:scheme="https" android:host="spotify.com" />
+                <data android:scheme="https" android:host="www.spotify.com" />
+            </intent-filter>
+        </activity>
+
+        <!-- The full-screen update page. The TEST_UPDATE action is how
+             Settings > Debug opens it with sample data; the activity
+             stays unexported so nothing outside the app can reach it. -->
+        <activity
+            android:name=".UpdateActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Quackify"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="com.quackify.app.action.TEST_UPDATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".SpDcInvalidActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Quackify"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="com.quackify.app.action.TEST_SP_DC_INVALID" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Static shortcuts must sit on the launcher entry itself, and that
+             entry is the enabled alias, never MainActivity. -->
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="${appName}"
+            android:targetActivity=".MainActivity">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherNormal"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_normal"
+            android:roundIcon="@mipmap/ic_launcher_normal"
+            android:label="${appName}"
+            android:targetActivity=".MainActivity">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".PlaybackService"
+            android:enabled="true"
+            android:exported="true"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+                <action android:name="com.quackify.app.CLEAR_APP_CACHE" />
+                <action android:name="com.quackify.app.REFRESH_LOUDNESS" />
+                <action android:name="com.quackify.app.REFRESH_TRANSITION" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name="androidx.media.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".widget.HomeWidget"
+            android:exported="true"
+            android:label="@string/slim_player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.quackify.app.widget.WIDGET_PLAYPAUSE" />
+                <action android:name="com.quackify.app.widget.WIDGET_PREV" />
+                <action android:name="com.quackify.app.widget.WIDGET_NEXT" />
+                <action android:name="com.quackify.app.widget.REPEAT_ACTION" />
+                <action android:name="com.quackify.app.widget.SHUFFLE_ACTION" />
+                <action android:name="com.quackify.app.widget.ADDTOFAV_ACTION" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/home_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MusicCardWidget"
+            android:exported="true"
+            android:label="@string/music_card_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.quackify.app.widget.CARD_PLAYPAUSE" />
+                <action android:name="com.quackify.app.widget.CARD_PREV" />
+                <action android:name="com.quackify.app.widget.CARD_NEXT" />
+                <action android:name="com.quackify.app.widget.CARD_REPEAT" />
+                <action android:name="com.quackify.app.widget.CARD_SHUFFLE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_music_card_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SquareArtWidget"
+            android:exported="true"
+            android:label="@string/square_art_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_square_art_info" />
+        </receiver>
+
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- The track download engine's foreground home: it holds the
+             process while a flight lands its bytes. The service itself
+             lives here with the app's other components; the engine it
+             watches (TrackDownloads) stays in the ui module with the rows
+             that render its flights. -->
+        <service
+            android:name="com.quackify.app.downloads.TrackDownloadService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+</manifest>

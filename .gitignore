@@ -1,0 +1,47 @@
+# Android Studio / IntelliJ / Gradle
+*.iml
+.gradle
+.kotlin
+/local.properties
+local.properties
+/.idea/
+.DS_Store
+/build
+build/
+*build_corrupt*
+*build_old*
+/captures
+.externalNativeBuild
+.cxx
+
+# Build outputs
+*.apk
+*.aar
+
+# Agent Guidelines & Internal Runbooks
+agents.md
+AGENT.md
+AGENTS.md
+
+# Secrets & local credentials
+*.env
+
+# Logs
+log.log
+.perch/
+.pi/
+# Local signing material, never publish
+keystore/
+keystore.properties
+SpotiDuck.png
+
+# Host harness binaries & generated fixtures
+tools/automix/fixtures/
+tools/automix/host_bench
+tools/automix/host_regression
+tools/loudness/host_bench
+/square.png
+/app/standard/release/mapping.txt
+/sample/src/main/assets/sp_dc.txt
+/app/standard/release/output-metadata.json
+/app/standard/release/native-debug-symbols.zip

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="automix_benchmark_missing">此版本中缺少内置测试样本</string>
+</resources>

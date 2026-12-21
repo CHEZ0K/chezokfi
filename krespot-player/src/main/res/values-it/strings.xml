@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="automix_benchmark_missing">Il file di prova incluso manca in questa build</string>
+</resources>

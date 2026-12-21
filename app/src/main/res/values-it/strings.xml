@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Quackify</string>
+    <string name="custom_spdc_startup_toast">Sessione sp_dc personalizzata in uso (%1$d byte)</string>
+    <string name="sp_dc_startup_checking">Verifica della sessione sp_dc personalizzata…</string>
+    <string name="sp_dc_invalid_eyebrow">Sessione non valida</string>
+    <string name="sp_dc_invalid_title">Questa sp_dc non è più valida</string>
+    <string name="sp_dc_invalid_body">La sp_dc personalizzata salvata in Impostazioni &gt; Debug è stata rifiutata dal server, quindi l\'app non può accedervi.</string>
+    <string name="sp_dc_invalid_login">Accedi di nuovo</string>
+    <string name="widget_4x1_label">Quackify 4x1</string>
+    <string name="widget_3x2_label">Quackify 3x2</string>
+    <string name="widget_3x3_label">Quackify 3x3</string>
+    <string name="widget_4x1_desc">Barra di riproduzione con copertina, mi piace e controlli</string>
+    <string name="widget_3x2_desc">Scheda di riproduzione con copertina, avanzamento e controlli</string>
+    <string name="widget_3x3_desc">Scheda di riproduzione grande con copertina grande e controlli</string>
+    <string name="slim_player">Lettore compatto</string>
+    <string name="music_card_label">Scheda musicale</string>
+    <string name="square_art_label">Copertina dell\'album</string>
+    <string name="txt_not_playing">Nessuna riproduzione</string>
+    <string name="txt_notrack">Nessun brano</string>
+    <string name="txt_noartist">Nessun artista</string>
+    <string name="android_auto_navigation_home">Home</string>
+    <string name="android_auto_navigation_recently_played">Riprodotti di recente</string>
+    <string name="android_auto_navigation_your_library">La tua libreria</string>
+    <string name="android_auto_navigation_browse">Esplora</string>
+    <string name="your_library_content_filter_playlists">Playlist</string>
+    <string name="your_library_content_filter_albums">Album</string>
+    <string name="your_library_content_filter_artists">Artisti</string>
+    <string name="your_library_content_filter_podcasts">Podcast</string>
+    <string name="collection_liked_songs_title">Brani preferiti</string>
+    <string name="couldnt_add_contributor">Impossibile aggiungere il collaboratore</string>
+    <string name="couldnt_remove_contributor">Impossibile rimuovere il collaboratore</string>
+    <string name="couldnt_remove_from_playlist">Impossibile rimuovere dalla playlist</string>
+</resources>

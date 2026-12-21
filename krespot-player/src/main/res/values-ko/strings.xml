@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="automix_benchmark_missing">이 빌드에는 내장 테스트 파일이 없어요</string>
+</resources>
