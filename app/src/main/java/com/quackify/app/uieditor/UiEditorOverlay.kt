@@ -118,7 +118,8 @@ private enum class EditorDialog {
     EDIT_NOTE,
     QUEUE,
     EXPORT_RESULT,
-    GITHUB_SYNC
+    GITHUB_SYNC,
+    PASTE_PATCH
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -149,6 +150,7 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
 
     var exportResult by remember { mutableStateOf<LocalExportResult?>(null) }
     var editTarget by remember { mutableStateOf<InspectedNodeInfo?>(null) }
+    var exporting by remember { mutableStateOf(false) }
 
     fun persistQueue() {
         store.saveQueue(queue.toList())
@@ -324,15 +326,27 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     },
                     onExportLocal = {
                         panelExpanded = false
-                        val md = UiSpecExporter.buildMarkdown(
-                            context = context,
-                            items = queue.toList(),
-                            screenWidthPx = parentWidthPx.toInt(),
-                            screenHeightPx = parentHeightPx.toInt(),
-                            density = density.density
-                        )
-                        exportResult = UiSpecExporter.exportLocally(context, md)
-                        activeDialog = EditorDialog.EXPORT_RESULT
+                        if (!exporting) {
+                            exporting = true
+                            showToast("Подгружаю реальный Kotlin-код с GitHub...")
+                            scope.launch {
+                                val md = UiSpecExporter.buildMarkdownWithRealCode(
+                                    context = context,
+                                    items = queue.toList(),
+                                    repoConfig = store.loadGitHubConfig(),
+                                    screenWidthPx = parentWidthPx.toInt(),
+                                    screenHeightPx = parentHeightPx.toInt(),
+                                    density = density.density
+                                )
+                                exportResult = UiSpecExporter.exportLocally(context, md)
+                                exporting = false
+                                activeDialog = EditorDialog.EXPORT_RESULT
+                            }
+                        }
+                    },
+                    onOpenPastePatch = {
+                        panelExpanded = false
+                        activeDialog = EditorDialog.PASTE_PATCH
                     },
                     onOpenGitHub = {
                         panelExpanded = false
@@ -613,14 +627,53 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                 onSaveAndPush = { cfg, onDone ->
                     store.saveGitHubConfig(cfg)
                     scope.launch {
-                        val md = UiSpecExporter.buildMarkdown(
+                        val md = UiSpecExporter.buildMarkdownWithRealCode(
                             context = context,
                             items = queue.toList(),
+                            repoConfig = cfg,
                             screenWidthPx = context.resources.displayMetrics.widthPixels,
                             screenHeightPx = context.resources.displayMetrics.heightPixels,
                             density = context.resources.displayMetrics.density
                         )
                         onDone(UiSpecExporter.pushSpecToGitHub(cfg, md))
+                    }
+                },
+                onOpenUrl = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+                onDismiss = { activeDialog = EditorDialog.NONE }
+            )
+        }
+
+        EditorDialog.PASTE_PATCH -> {
+            val clipboard = remember(context) {
+                context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            }
+            val clipText = remember {
+                clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            }
+            PasteAiPatchDialog(
+                initialConfig = store.loadGitHubConfig(),
+                initialText = clipText,
+                onApplyAndPush = { cfg, rawText, onDone ->
+                    store.saveGitHubConfig(cfg)
+                    when (val validated = UiSpecExporter.parseAndValidatePatch(rawText)) {
+                        is PatchValidationResult.Invalid -> {
+                            onDone(GitHubPushResult(success = false, message = validated.error))
+                        }
+                        is PatchValidationResult.Valid -> {
+                            scope.launch {
+                                onDone(
+                                    UiSpecExporter.pushPatchToGitHub(
+                                        config = cfg,
+                                        normalizedPatchJson = validated.normalizedJson,
+                                        summary = validated.summary
+                                    )
+                                )
+                            }
+                        }
                     }
                 },
                 onOpenUrl = { url ->
@@ -643,6 +696,7 @@ private fun EditorControlPanel(
     onToggleMasks: () -> Unit,
     onOpenQueue: () -> Unit,
     onExportLocal: () -> Unit,
+    onOpenPastePatch: () -> Unit,
     onOpenGitHub: () -> Unit,
     onClearMasks: () -> Unit,
     onClose: () -> Unit
@@ -714,8 +768,9 @@ private fun EditorControlPanel(
             }
 
             ActionRow("Очередь правок ($queueCount)", if (queueCount > 0) SpotifyGreen else TextPrimary, onOpenQueue)
-            ActionRow("Отправить на GitHub (Сборка)", EditBlue, onOpenGitHub)
-            ActionRow("Экспорт .md (Буфер / Downloads)", TextPrimary, onExportLocal)
+            ActionRow("Экспорт .md (с реальным кодом)", TextPrimary, onExportLocal)
+            ActionRow("Применить ответ ИИ (JSON → GitHub)", SpotifyGreen, onOpenPastePatch)
+            ActionRow("Отправить .md на GitHub", EditBlue, onOpenGitHub)
             ActionRow("Сбросить маски и очередь", DeleteRed, onClearMasks)
         }
     }
@@ -1213,6 +1268,122 @@ private fun GitHubSyncDialog(
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
                         } else {
                             Text("Отправить")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasteAiPatchDialog(
+    initialConfig: GitHubSyncConfig,
+    initialText: String,
+    onApplyAndPush: (GitHubSyncConfig, String, (GitHubPushResult) -> Unit) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var repo by remember { mutableStateOf(initialConfig.repo) }
+    var branch by remember { mutableStateOf(initialConfig.branch) }
+    var token by remember { mutableStateOf(initialConfig.token) }
+    var patchText by remember { mutableStateOf(initialText) }
+    var sending by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<GitHubPushResult?>(null) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .heightIn(max = 640.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = AmoledSurface,
+            border = BorderStroke(1.dp, AmoledBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Применить ответ ИИ (JSON → GitHub)", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Вставьте JSON-блок от DeepSeek/Gemini/ChatGPT. Приложение отправит патч в репозиторий, GitHub Actions сам применит его и пересоберёт новый APK (без ПК и без API-ключей).",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = patchText,
+                    onValueChange = { patchText = it },
+                    label = { Text("Ответ ИИ (JSON-блок)") },
+                    minLines = 5,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = repo,
+                    onValueChange = { repo = it },
+                    label = { Text("Репозиторий (owner/repo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = branch,
+                    onValueChange = { branch = it },
+                    label = { Text("Ветка") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("GitHub Token (contents/actions: write)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                result?.let { r ->
+                    Text(
+                        text = r.message,
+                        color = if (r.success) SpotifyGreen else DeleteRed,
+                        fontSize = 12.sp
+                    )
+                    if (r.actionsUrl.isNotBlank() || r.fileUrl.isNotBlank()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (r.fileUrl.isNotBlank()) {
+                                OutlinedButton(onClick = { onOpenUrl(r.fileUrl) }) { Text("Файл", fontSize = 11.sp) }
+                            }
+                            if (r.actionsUrl.isNotBlank()) {
+                                OutlinedButton(onClick = { onOpenUrl(r.actionsUrl) }) { Text("Actions", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = !sending && patchText.isNotBlank(),
+                        onClick = {
+                            sending = true
+                            result = null
+                            onApplyAndPush(
+                                GitHubSyncConfig(repo, branch, initialConfig.workflowFile, token, false),
+                                patchText
+                            ) { pushRes ->
+                                sending = false
+                                result = pushRes
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = AmoledBlack)
+                    ) {
+                        if (sending) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
+                        } else {
+                            Text("Отправить патч")
                         }
                     }
                 }

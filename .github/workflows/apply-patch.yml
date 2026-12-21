@@ -1,0 +1,112 @@
+name: Apply UI Editor Patch
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - 'ui_edits/patch_*.json'
+  workflow_dispatch:
+    inputs:
+      patch_file:
+        description: 'Path to patch JSON file inside ui_edits/'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Apply JSON patch safely
+        id: patch
+        env:
+          INPUT_PATCH: ${{ github.event.inputs.patch_file }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, sys
+
+          patch_path = os.environ.get("INPUT_PATCH", "").strip()
+          if not patch_path:
+              files = sorted(glob.glob("ui_edits/patch_*.json"))
+              if not files:
+                  print("No patch_*.json files found.")
+                  sys.exit(0)
+              patch_path = files[-1]
+
+          if not os.path.exists(patch_path):
+              print(f"ERROR: Patch file not found: {patch_path}")
+              sys.exit(1)
+
+          allowed = re.compile(r"^(app|ui|krespot-[a-z]+)/src/.+\.(kt|xml)$")
+          with open(patch_path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          summary = str(data.get("summary", "UI edits")).strip() or "UI edits"
+          patches = data.get("patches", [])
+          if not isinstance(patches, list) or not patches:
+              print("ERROR: 'patches' array is empty.")
+              sys.exit(1)
+
+          modified = []
+          for idx, p in enumerate(patches, start=1):
+              rel = str(p.get("file", "")).strip().replace("\\", "/")
+              search = p.get("search", "")
+              replace = p.get("replace", "")
+              if ".." in rel or not allowed.match(rel):
+                  print(f"ERROR: Disallowed file path in patch #{idx}: {rel}")
+                  sys.exit(1)
+              if not os.path.isfile(rel):
+                  print(f"ERROR: Target file does not exist: {rel}")
+                  sys.exit(1)
+              if not search:
+                  print(f"ERROR: Empty search text in patch #{idx}")
+                  sys.exit(1)
+
+              with open(rel, "r", encoding="utf-8") as tf:
+                  content = tf.read()
+
+              count = content.count(search)
+              if count == 0:
+                  print(f"ERROR: Search snippet not found in {rel} (patch #{idx})")
+                  sys.exit(1)
+              if count > 1:
+                  print(f"ERROR: Search snippet matched {count} times in {rel} (patch #{idx}) — must be unique!")
+                  sys.exit(1)
+
+              new_content = content.replace(search, replace, 1)
+              with open(rel, "w", encoding="utf-8") as tf:
+                  tf.write(new_content)
+              print(f"Applied patch #{idx}: {rel}")
+              if rel not in modified:
+                  modified.append(rel)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"applied=true\n")
+              out.write(f"summary={summary}\n")
+              out.write(f"patch_file={patch_path}\n")
+          PY
+
+      - name: Commit patched sources
+        if: steps.patch.outputs.applied == 'true'
+        run: |
+          git config user.name "chezokfi-ui-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "ui-patch: ${{ steps.patch.outputs.summary }}"
+          git push origin HEAD:${{ github.ref_name }}
+
+      - name: Trigger APK rebuild (build.yml)
+        if: steps.patch.outputs.applied == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run build.yml --ref "${{ github.ref_name }}" -f flavor=standard -f build_type=release -f create_draft=false

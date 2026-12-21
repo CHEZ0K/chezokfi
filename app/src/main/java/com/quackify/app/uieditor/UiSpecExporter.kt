@@ -17,27 +17,117 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+data class CodeSnippet(
+    val location: SourceLocation,
+    val startLine: Int,
+    val endLine: Int,
+    val code: String
+)
+
+sealed class PatchValidationResult {
+    data class Valid(val normalizedJson: String, val summary: String, val patchCount: Int) : PatchValidationResult()
+    data class Invalid(val error: String) : PatchValidationResult()
+}
 
 object UiSpecExporter {
 
+    private const val FENCE = "```"
+    private const val SNIPPET_RADIUS = 32
+    private val ALLOWED_PATH_REGEX = Regex("""^(app|ui|krespot-[a-z]+)/src/.+\.(kt|xml)$""")
+    private val FENCED_JSON_REGEX = Regex("""```(?:json)?\s*([\s\S]*?)```""", setOf(RegexOption.IGNORE_CASE))
+
+    private val fileCache = ConcurrentHashMap<String, List<String>>()
+
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    fun buildMarkdown(
+    /**
+     * Resolves exact source locations via bundled `ui_source_map.json` and fetches live
+     * Kotlin snippets from the public GitHub repo (no token needed!) so free AI chats
+     * like DeepSeek/Gemini/ChatGPT see the REAL code and can produce exact patches.
+     */
+    suspend fun buildMarkdownWithRealCode(
         context: Context,
         items: List<UiEditItem>,
+        repoConfig: GitHubSyncConfig,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+        density: Float
+    ): String = withContext(Dispatchers.IO) {
+        val repo = normalizeRepo(repoConfig.repo).ifBlank { "CHEZ0K/chezokfi" }
+        val branch = repoConfig.branch.trim().ifBlank { "main" }
+
+        val snippetsByItemId = HashMap<String, List<CodeSnippet>>()
+        val locationsByItemId = HashMap<String, List<SourceLocation>>()
+
+        for (item in items) {
+            val locs = SourceMapIndex.resolve(context, item.node)
+            locationsByItemId[item.id] = locs
+            val snippets = mutableListOf<CodeSnippet>()
+            for (loc in locs.take(3)) {
+                val lines = fetchRepoFileLines(repo, branch, loc.file) ?: continue
+                if (lines.isEmpty()) continue
+                val startIdx = (loc.line - 1 - SNIPPET_RADIUS).coerceAtLeast(0)
+                val endIdx = (loc.line - 1 + SNIPPET_RADIUS).coerceAtMost(lines.lastIndex)
+                val code = lines.subList(startIdx, endIdx + 1).joinToString("\n")
+                snippets.add(CodeSnippet(loc, startIdx + 1, endIdx + 1, code))
+            }
+            snippetsByItemId[item.id] = snippets
+        }
+
+        buildMarkdown(
+            context = context,
+            items = items,
+            repo = repo,
+            branch = branch,
+            locationsByItemId = locationsByItemId,
+            snippetsByItemId = snippetsByItemId,
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
+            density = density
+        )
+    }
+
+    private fun fetchRepoFileLines(repo: String, branch: String, filePath: String): List<String>? {
+        val cacheKey = "$repo@$branch:$filePath"
+        fileCache[cacheKey]?.let { return it }
+        val url = "https://raw.githubusercontent.com/$repo/$branch/$filePath"
+        return try {
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val lines = resp.body.string().lines()
+                fileCache[cacheKey] = lines
+                lines
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildMarkdown(
+        context: Context,
+        items: List<UiEditItem>,
+        repo: String,
+        branch: String,
+        locationsByItemId: Map<String, List<SourceLocation>>,
+        snippetsByItemId: Map<String, List<CodeSnippet>>,
         screenWidthPx: Int,
         screenHeightPx: Int,
         density: Float
@@ -52,27 +142,58 @@ object UiSpecExporter {
         fun Int.toDp(): Int = (this / density.coerceAtLeast(1f)).toInt()
 
         return buildString {
-            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ / АВТОСБОРКИ (chezokfi Native UI)")
+            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ (НЕ ИГНОРИРОВАТЬ)")
             appendLine()
             appendLine(
-                "Роль: эксперт по Kotlin + Jetpack Compose в проекте chezokfi (`com.quackify.app`)."
+                "Ты эксперт по Kotlin + Jetpack Compose в проекте **chezokfi** (`$repo`, ветка `$branch`)."
             )
             appendLine(
-                "Задача: внести ВСЕ перечисленные ниже правки прямо в исходники `.kt` " +
-                    "(удалить скрытые элементы и применить пожелания по дизайну), " +
-                    "закоммитить в GitHub и пересобрать APK через GitHub Actions."
+                "Ниже уже вложены **настоящие фрагменты Kotlin-кода** из репозитория (получены автоматически с GitHub)."
+            )
+            appendLine(
+                "Твоя задача: вернуть **ТОЛЬКО один валидный Markdown-блок `${FENCE}json`** с точными заменами `search` -> `replace`."
             )
             appendLine()
-            appendLine("Правила:")
-            appendLine("1. Не ломай бизнес-логику, воспроизведение, авторизацию и навигацию — убирай/меняй только указанные UI-блоки.")
-            appendLine("2. При удалении элемента корректно перераспределяй отступы/вес/сетку, чтобы не оставалось пустых дыр.")
-            appendLine("3. Всегда проверяй компиляцию модулей `:ui` и `:app` и запускай `build.yml` (`assembleStandardDebug` или `assembleRelease`).")
+            appendLine("Строгие правила ответа:")
+            appendLine("1. Верни ТОЛЬКО один блок `${FENCE}json` — БЕЗ приветствий, советов, шаблонов и лишнего текста.")
+            appendLine("2. Формат ответа строго такой:")
+            appendLine("${FENCE}json")
+            appendLine("""{"summary": "Краткое описание изменений", "patches": [{"file": "путь/к/файлу.kt", "search": "ТОЧНЫЕ строки ИЗ кода ниже (скопированные символ-в-символ)", "replace": "новый валидный Kotlin-код"}]}""")
+            appendLine(FENCE)
+            appendLine("3. Строка `search` ОБЯЗАНА дословно и уникально встречаться в показанном ниже коде файла (со всеми отступами/пробелами).")
+            appendLine("4. Не ломай компиляцию, скобки, импорты, воспроизведение и навигацию. При удалении блока аккуратно перераспредели отступы/padding.")
+            appendLine("5. Разрешены только файлы из `app/src/`, `ui/src/` и `krespot-*/src/` (`.kt` / `.xml`).")
             appendLine()
             appendLine("## Контекст устройства")
             appendLine("- Приложение: chezokfi v$appVersion")
+            appendLine("- Репозиторий: https://github.com/$repo/tree/$branch")
             appendLine("- Экран: ${screenWidthPx}x${screenHeightPx}px (density: ${"%.2f".format(Locale.US, density)})")
             appendLine("- Дата: $now")
             appendLine()
+
+            fun appendLocationsAndSnippets(item: UiEditItem) {
+                val locs = locationsByItemId[item.id].orEmpty()
+                if (locs.isNotEmpty()) {
+                    appendLine("- Точные места в репозитории:")
+                    locs.forEach { loc ->
+                        val url = "https://github.com/$repo/blob/$branch/${loc.file}#L${loc.line}"
+                        val note = if (loc.note.isNotBlank()) " — ${loc.note}" else ""
+                        appendLine("  - [`${loc.file}:${loc.line}`]($url)$note")
+                    }
+                }
+                val snippets = snippetsByItemId[item.id].orEmpty()
+                if (snippets.isNotEmpty()) {
+                    appendLine("- **Реальный код из репозитория:**")
+                    snippets.forEach { sn ->
+                        val link = "https://github.com/$repo/blob/$branch/${sn.location.file}#L${sn.startLine}-L${sn.endLine}"
+                        appendLine("  Файл: `${sn.location.file}` (строки ${sn.startLine}–${sn.endLine}) — $link")
+                        appendLine("${FENCE}kotlin")
+                        appendLine(sn.code)
+                        appendLine(FENCE)
+                    }
+                }
+            }
+
             appendLine("## 1. Удалить из интерфейса (HIDE) — ${deletions.size}")
             if (deletions.isEmpty()) {
                 appendLine("_Список пуст._")
@@ -81,19 +202,18 @@ object UiSpecExporter {
                     val n = item.node
                     val r = n.rect
                     appendLine("### [DEL-${idx + 1}] ${n.displayLabel}")
-                    appendLine("- Экран: `${n.screenHint}`")
-                    appendLine("- Вероятный файл: `${n.sourceFileHint}`")
+                    appendLine("- Экран: `${n.screenHint}` | Class: `${n.shortClass}`")
                     if (n.text.isNotBlank()) appendLine("- Text: `${n.text}`")
                     if (n.contentDescription.isNotBlank()) appendLine("- contentDescription: `${n.contentDescription}`")
-                    if (n.resourceId.isNotBlank()) appendLine("- resourceId/testTag: `${n.resourceId}`")
-                    appendLine("- Class: `${n.shortClass}` (clickable=${n.isClickable}, scrollable=${n.isScrollable})")
+                    if (n.resourceId.isNotBlank()) appendLine("- testTag/id: `${n.resourceId}`")
                     appendLine("- Координаты: `${r.left},${r.top}..${r.right},${r.bottom}` px (`${r.width.toDp()}x${r.height.toDp()}dp`)")
                     if (n.parentChain.isNotBlank()) appendLine("- Parent chain: `${n.parentChain}`")
-                    appendLine("- Цвет превью-маски: `#${"%08X".format(item.maskColorArgb)}`")
+                    appendLocationsAndSnippets(item)
                     appendLine()
                 }
             }
             appendLine()
+
             appendLine("## 2. Изменить стиль / вёрстку (EDIT) — ${edits.size}")
             if (edits.isEmpty()) {
                 appendLine("_Список пуст._")
@@ -102,24 +222,98 @@ object UiSpecExporter {
                     val n = item.node
                     val r = n.rect
                     appendLine("### [EDIT-${idx + 1}] ${n.displayLabel}")
-                    appendLine("- Пожелание пользователя: **${item.note.trim()}**")
-                    appendLine("- Экран: `${n.screenHint}`")
-                    appendLine("- Вероятный файл: `${n.sourceFileHint}`")
+                    appendLine("- **Пожелание пользователя:** ${item.note.trim()}")
+                    appendLine("- Экран: `${n.screenHint}` | Class: `${n.shortClass}`")
                     if (n.text.isNotBlank()) appendLine("- Text: `${n.text}`")
                     if (n.contentDescription.isNotBlank()) appendLine("- contentDescription: `${n.contentDescription}`")
-                    if (n.resourceId.isNotBlank()) appendLine("- resourceId/testTag: `${n.resourceId}`")
-                    appendLine("- Class: `${n.shortClass}` (clickable=${n.isClickable}, scrollable=${n.isScrollable})")
+                    if (n.resourceId.isNotBlank()) appendLine("- testTag/id: `${n.resourceId}`")
                     appendLine("- Координаты: `${r.left},${r.top}..${r.right},${r.bottom}` px (`${r.width.toDp()}x${r.height.toDp()}dp`)")
                     if (n.parentChain.isNotBlank()) appendLine("- Parent chain: `${n.parentChain}`")
+                    appendLocationsAndSnippets(item)
                     appendLine()
                 }
             }
         }
     }
 
+    fun parseAndValidatePatch(rawText: String): PatchValidationResult {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            return PatchValidationResult.Invalid("Текст пустой. Скопируйте JSON-ответ нейросети.")
+        }
+
+        val candidates = mutableListOf<String>()
+        FENCED_JSON_REGEX.findAll(trimmed).forEach { m ->
+            val inner = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            val s = inner.indexOf('{')
+            val e = inner.lastIndexOf('}')
+            if (s in 0 until e) candidates.add(inner.substring(s, e + 1))
+        }
+        val fs = trimmed.indexOf('{')
+        val fe = trimmed.lastIndexOf('}')
+        if (fs in 0 until fe) {
+            val sliced = trimmed.substring(fs, fe + 1)
+            if (!candidates.contains(sliced)) candidates.add(sliced)
+        }
+        if (candidates.isEmpty()) {
+            return PatchValidationResult.Invalid("Не найден JSON-блок { \"patches\": [...] }.")
+        }
+
+        var lastError = "Неверный формат JSON-патча."
+        for (cand in candidates) {
+            val obj = try {
+                JSONObject(cand)
+            } catch (e: JSONException) {
+                lastError = "Синтаксическая ошибка JSON: ${e.message}"
+                continue
+            }
+            val arr = obj.optJSONArray("patches")
+            if (arr == null || arr.length() == 0) {
+                lastError = "Поле \"patches\" отсутствует или пусто."
+                continue
+            }
+            val cleanPatches = JSONArray()
+            var error: String? = null
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i)
+                if (p == null) {
+                    error = "Элемент patches[$i] должен быть объектом."
+                    break
+                }
+                val file = p.optString("file", "").trim().replace('\\', '/')
+                val search = p.optString("search", "")
+                val replace = p.optString("replace", "")
+                if (file.contains("..") || !ALLOWED_PATH_REGEX.matches(file)) {
+                    error = "Недопустимый путь файла: \"$file\"."
+                    break
+                }
+                if (search.isEmpty()) {
+                    error = "patches[$i]: поле \"search\" не может быть пустым."
+                    break
+                }
+                cleanPatches.put(JSONObject().apply {
+                    put("file", file)
+                    put("search", search)
+                    put("replace", replace)
+                })
+            }
+            if (error != null) {
+                lastError = error
+                continue
+            }
+            val summary = obj.optString("summary", "UI edits").trim().ifBlank { "UI edits" }
+            val normalized = JSONObject().apply {
+                put("summary", summary)
+                put("patches", cleanPatches)
+            }.toString(2)
+            return PatchValidationResult.Valid(normalized, summary, cleanPatches.length())
+        }
+        return PatchValidationResult.Invalid(lastError)
+    }
+
     fun exportLocally(context: Context, markdown: String): LocalExportResult {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "quackify_ui_spec_$stamp.md"
+        val fileName = "chezokfi_ui_spec_$stamp.md"
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText(fileName, markdown))
@@ -174,7 +368,7 @@ object UiSpecExporter {
         return try {
             val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
             shareDir.listFiles()
-                ?.filter { it.name.startsWith("quackify_ui_spec_") }
+                ?.filter { it.name.startsWith("chezokfi_ui_spec_") }
                 ?.sortedByDescending { it.lastModified() }
                 ?.drop(4)
                 ?.forEach { it.delete() }
@@ -196,12 +390,41 @@ object UiSpecExporter {
     suspend fun pushSpecToGitHub(
         config: GitHubSyncConfig,
         markdown: String
+    ): GitHubPushResult = pushContentToGitHub(
+        config = config,
+        repoPath = "ui_edits/ui_spec_${timestamp()}.md",
+        commitMessage = "ui-editor: submit UI edit spec (${timestamp()})",
+        content = markdown,
+        triggerWorkflow = config.triggerWorkflow
+    )
+
+    suspend fun pushPatchToGitHub(
+        config: GitHubSyncConfig,
+        normalizedPatchJson: String,
+        summary: String
+    ): GitHubPushResult {
+        val stamp = timestamp()
+        return pushContentToGitHub(
+            config = config,
+            repoPath = "ui_edits/patch_$stamp.json",
+            commitMessage = "ui-editor: submit patch ($summary)",
+            content = normalizedPatchJson,
+            triggerWorkflow = false // apply-patch.yml auto-triggers on push to ui_edits/patch_*.json
+        )
+    }
+
+    private suspend fun pushContentToGitHub(
+        config: GitHubSyncConfig,
+        repoPath: String,
+        commitMessage: String,
+        content: String,
+        triggerWorkflow: Boolean
     ): GitHubPushResult = withContext(Dispatchers.IO) {
-        val repo = config.repo.trim().removePrefix("https://github.com/").removeSuffix(".git").trim('/')
+        val repo = normalizeRepo(config.repo)
         if (!repo.matches(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) {
             return@withContext GitHubPushResult(
                 success = false,
-                message = "Неверный формат репозитория. Укажите owner/repo (например: CHEZ0K/spotishell)."
+                message = "Неверный формат репозитория. Укажите owner/repo (например: CHEZ0K/chezokfi)."
             )
         }
         val token = config.token.trim()
@@ -212,12 +435,10 @@ object UiSpecExporter {
             )
         }
         val branch = config.branch.trim().ifBlank { "main" }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val repoPath = "ui_edits/ui_spec_$stamp.md"
-        val encoded = Base64.encodeToString(markdown.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val encoded = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
 
         val commitBody = JSONObject().apply {
-            put("message", "ui-editor: submit UI edit spec ($stamp)")
+            put("message", commitMessage)
             put("content", encoded)
             put("branch", branch)
         }.toString().toRequestBody(JSON_MEDIA_TYPE)
@@ -230,6 +451,7 @@ object UiSpecExporter {
             .put(commitBody)
             .build()
 
+        val actionsUrl = "https://github.com/$repo/actions"
         val fileUrl = try {
             httpClient.newCall(putReq).execute().use { resp ->
                 val raw = resp.body.string()
@@ -251,11 +473,16 @@ object UiSpecExporter {
             )
         }
 
-        if (!config.triggerWorkflow) {
+        if (!triggerWorkflow) {
             return@withContext GitHubPushResult(
                 success = true,
-                message = "Спецификация отправлена в $repoPath!",
-                fileUrl = fileUrl
+                message = if (repoPath.endsWith(".json")) {
+                    "Патч отправлен в $repoPath! GitHub Actions (apply-patch.yml) применит его и запустит сборку нового APK."
+                } else {
+                    "Спецификация отправлена в $repoPath!"
+                },
+                fileUrl = fileUrl,
+                actionsUrl = actionsUrl
             )
         }
 
@@ -272,13 +499,12 @@ object UiSpecExporter {
             .post(dispatchBody)
             .build()
 
-        val actionsUrl = "https://github.com/$repo/actions"
         return@withContext try {
             httpClient.newCall(dispatchReq).execute().use { resp ->
                 if (resp.isSuccessful) {
                     GitHubPushResult(
                         success = true,
-                        message = "Файл отправлен в $repoPath и сборка $workflow запущена (~2 мин)!",
+                        message = "Файл отправлен в $repoPath и сборка $workflow запущена!",
                         fileUrl = fileUrl,
                         actionsUrl = actionsUrl
                     )
@@ -300,4 +526,10 @@ object UiSpecExporter {
             )
         }
     }
+
+    private fun normalizeRepo(raw: String): String =
+        raw.trim().removePrefix("https://github.com/").removeSuffix(".git").trim('/')
+
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 }
