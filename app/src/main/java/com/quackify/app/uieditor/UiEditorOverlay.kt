@@ -486,32 +486,32 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                                 val info = current.info
                                 if (info.rect.area() >= (rootArea * 0.90f).toLong()) {
                                     showToast("Нельзя скрыть весь экран целиком — нажмите «↓ Вглубь» или выберите элемент поменьше")
-                                    return@onPrimaryAction
-                                }
-                                val commitMask: (Int) -> Unit = { colorArgb ->
-                                    queue.add(
-                                        UiEditItem(
-                                            id = UUID.randomUUID().toString(),
-                                            type = EditItemType.DELETE,
-                                            node = info,
-                                            maskColorArgb = colorArgb
-                                        )
-                                    )
-                                    persistQueue()
-                                    showMasks = true
-                                    store.setShowMasks(true)
-                                    clearSelection()
-                                    showToast("Элемент закрыт маской и добавлен в очередь")
-                                }
-                                if (autoSampleColor && act != null) {
-                                    NativeNodeInspector.sampleSurroundingColor(
-                                        activity = act,
-                                        rect = info.rect,
-                                        fallbackArgb = selectedMaskColor,
-                                        onResult = commitMask
-                                    )
                                 } else {
-                                    commitMask(selectedMaskColor)
+                                    val commitMask: (Int) -> Unit = { colorArgb ->
+                                        queue.add(
+                                            UiEditItem(
+                                                id = UUID.randomUUID().toString(),
+                                                type = EditItemType.DELETE,
+                                                node = info,
+                                                maskColorArgb = colorArgb
+                                            )
+                                        )
+                                        persistQueue()
+                                        showMasks = true
+                                        store.setShowMasks(true)
+                                        clearSelection()
+                                        showToast("Элемент закрыт маской и добавлен в очередь")
+                                    }
+                                    if (autoSampleColor && act != null) {
+                                        NativeNodeInspector.sampleSurroundingColor(
+                                            activity = act,
+                                            rect = info.rect,
+                                            fallbackArgb = selectedMaskColor,
+                                            onResult = commitMask
+                                        )
+                                    } else {
+                                        commitMask(selectedMaskColor)
+                                    }
                                 }
                             } else {
                                 editTarget = current.info
