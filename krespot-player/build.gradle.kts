@@ -22,7 +22,7 @@ android {
             // halves for the low-end devices still on it. The host harness
             // compiles the same sources straight with g++, so no device ABI
             // is owed an x86_64 build.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 
