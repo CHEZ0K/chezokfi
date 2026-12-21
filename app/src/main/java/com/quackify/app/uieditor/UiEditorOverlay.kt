@@ -262,7 +262,7 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
         }
 
         // 4. Inner chrome padded away from system bars
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
