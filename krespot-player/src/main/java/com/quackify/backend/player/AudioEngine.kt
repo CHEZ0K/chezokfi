@@ -1024,6 +1024,7 @@ internal class AudioEngine(
         }
         val built = ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(factory)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         return built to gain
     }

@@ -5126,26 +5126,10 @@ private fun NowPlayingAboutArtistCard(
             .encoreCardSurface(RoundedCornerShape(EncoreCornerRadii.Larger3))
     ) {
         Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(PEEK_HEIGHT)
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    text = if (isPodcastPublisher) stringResource(R.string.about_the_show) else stringResource(R.string.about_the_artist),
-                    style = EncoreTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                )
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -7126,12 +7110,13 @@ private fun TranscriptLayoutPick(
 }
 
 private fun formatTime(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0)
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0L) String.format("%d:%02d:%02d", hours, minutes, seconds)
-    else String.format("%d:%02d", minutes, seconds)
+    val totalMs = ms.coerceAtLeast(0L)
+    val hours = totalMs / 3_600_000L
+    val minutes = (totalMs % 3_600_000L) / 60_000L
+    val seconds = (totalMs % 60_000L) / 1_000L
+    val millis = totalMs % 1_000L
+    return if (hours > 0L) String.format("%d:%02d:%02d.%03d", hours, minutes, seconds, millis)
+    else String.format("%d:%02d.%03d", minutes, seconds, millis)
 }
 
 private data class CommentReplyState(
