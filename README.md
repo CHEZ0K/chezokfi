@@ -1,4 +1,7 @@
-# chezokfi
+<div align="center">
+  <img src="art/chezokfi_logo.png" alt="chezokfi" width="160" />
+  <h1>chezokfi</h1>
+</div>
 
 **chezokfi** — открытый нативный Android-клиент (Kotlin + Jetpack Compose + Material 3), форк проекта [Quackify](https://github.com/23fpsz/Quackify) (продолжение SpotiDuck) со встроенным визуальным **UI Editor** и отправкой правок напрямую в GitHub для автоматической пересборки APK.
 
