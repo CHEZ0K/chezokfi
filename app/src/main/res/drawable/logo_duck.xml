@@ -7,7 +7,7 @@
         </shape>
     </item>
     <item
-        android:drawable="@mipmap/ic_launcher"
+        android:drawable="@drawable/ic_chezokfi_logo"
         android:gravity="center"
         android:width="48dp"
         android:height="48dp" />
