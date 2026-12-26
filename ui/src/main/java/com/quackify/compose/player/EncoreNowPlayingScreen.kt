@@ -3390,30 +3390,23 @@ private fun NowPlayingSeekBarSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatTimeMs(currentPositionMs),
+                text = formatTime(currentPositionMs),
                 style = EncoreTheme.typography.marginal.copy(
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = Color.White.copy(alpha = if (minimal) 0.45f else 0.70f),
                     fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.weight(1f)
+                )
             )
             Text(
-                text = formatTimeMs(durationMs),
+                text = formatTime(durationMs),
                 style = EncoreTheme.typography.marginal.copy(
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = Color.White.copy(alpha = if (minimal) 0.45f else 0.70f),
                     fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1,
-                softWrap = false,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f)
+                )
             )
         }
     }
@@ -4730,30 +4723,23 @@ private fun TabletSeekSection(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatTimeMs(currentPositionMs),
+                text = formatTime(currentPositionMs),
                 style = EncoreTheme.typography.marginal.copy(
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = Color.White.copy(alpha = if (minimal) 0.45f else 0.70f),
                     fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.weight(1f)
+                )
             )
             Text(
-                text = formatTimeMs(durationMs),
+                text = formatTime(durationMs),
                 style = EncoreTheme.typography.marginal.copy(
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = Color.White.copy(alpha = if (minimal) 0.45f else 0.70f),
                     fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1,
-                softWrap = false,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f)
+                )
             )
         }
     }
@@ -5148,7 +5134,7 @@ private fun NowPlayingAboutArtistCard(
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = if (isPodcastPublisher) stringResource(R.string.about_the_show) else "",
+                    text = if (isPodcastPublisher) stringResource(R.string.about_the_show) else stringResource(R.string.about_the_artist),
                     style = EncoreTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -7139,15 +7125,13 @@ private fun TranscriptLayoutPick(
     }
 }
 
-private fun formatTimeMs(ms: Long): String {
-    val totalMillis = ms.coerceAtLeast(0)
-    val totalSeconds = totalMillis / 1000
-    val millis = (totalMillis % 1000).toInt() / 10
+private fun formatTime(ms: Long): String {
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
-    return if (hours > 0L) String.format("%d:%02d:%02d.%02d", hours, minutes, seconds, millis)
-    else String.format("%d:%02d.%02d", minutes, seconds, millis)
+    return if (hours > 0L) String.format("%d:%02d:%02d", hours, minutes, seconds)
+    else String.format("%d:%02d", minutes, seconds)
 }
 
 private data class CommentReplyState(
