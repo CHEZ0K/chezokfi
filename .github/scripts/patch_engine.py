@@ -23,7 +23,7 @@ AUTO_IMPORTS = [
     (re.compile(r"\.shadow\s*\("), "androidx.compose.ui.draw.shadow"),
     (re.compile(r"\bBorderStroke\s*\("), "androidx.compose.foundation.BorderStroke"),
     (re.compile(r"\bBrush\."), "androidx.compose.ui.graphics.Brush"),
-    (re.compile(r"\bColor\s*\("), "androidx.compose.ui.graphics.Color"),
+    (re.compile(r"\bColor(?:\s*\(|\.)"), "androidx.compose.ui.graphics.Color"),
     (re.compile(r"\bRoundedCornerShape\s*\("), "androidx.compose.foundation.shape.RoundedCornerShape"),
     (re.compile(r"\bCircleShape\b"), "androidx.compose.foundation.shape.CircleShape"),
     (re.compile(r"\bFontFamily\."), "androidx.compose.ui.text.font.FontFamily"),
