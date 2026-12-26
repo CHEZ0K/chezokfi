@@ -16,9 +16,14 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: apply-patch-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   apply-patch:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,7 +31,7 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - name: Apply JSON patch safely
+      - name: Apply JSON patch to working tree (not pushed yet)
         id: patch
         env:
           INPUT_PATCH: ${{ github.event.inputs.patch_file }}
@@ -50,7 +55,8 @@ jobs:
           with open(patch_path, "r", encoding="utf-8") as f:
               data = json.load(f)
 
-          summary = str(data.get("summary", "UI edits")).strip() or "UI edits"
+          summary = " ".join(str(data.get("summary", "UI edits")).splitlines()).strip() or "UI edits"
+          summary = summary[:140]
           patches = data.get("patches", [])
           if not isinstance(patches, list) or not patches:
               print("ERROR: 'patches' array is empty.")
@@ -89,24 +95,59 @@ jobs:
               if rel not in modified:
                   modified.append(rel)
 
+          mod_list_path = os.path.join(os.environ["RUNNER_TEMP"], "modified_files.txt")
+          with open(mod_list_path, "w", encoding="utf-8") as mf:
+              mf.write("\n".join(modified) + "\n")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"applied=true\n")
-              out.write(f"summary={summary}\n")
+              out.write("applied=true\n")
+              out.write(f"summary<<EOF_SUMMARY\n{summary}\nEOF_SUMMARY\n")
               out.write(f"patch_file={patch_path}\n")
           PY
 
-      - name: Commit patched sources
+      - name: Set up JDK 21 for compile check
+        if: steps.patch.outputs.applied == 'true'
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        if: steps.patch.outputs.applied == 'true'
+        run: chmod +x gradlew
+
+      - name: Verify patch compiles cleanly before touching main
+        id: compile_check
         if: steps.patch.outputs.applied == 'true'
         run: |
+          ./gradlew :ui:compileReleaseKotlin :app:compileStandardReleaseKotlin :app:processStandardReleaseResources --stacktrace
+
+      - name: Commit and push validated patch to main
+        if: steps.patch.outputs.applied == 'true' && steps.compile_check.outcome == 'success'
+        env:
+          PATCH_SUMMARY: ${{ steps.patch.outputs.summary }}
+        run: |
+          set -euo pipefail
           git config user.name "chezokfi-ui-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "ui-patch: ${{ steps.patch.outputs.summary }}"
-          git push origin HEAD:${{ github.ref_name }}
+          xargs -d '\n' -r git add -- < "${RUNNER_TEMP}/modified_files.txt"
+          if git diff --cached --quiet; then
+            echo "No effective source changes to commit."
+            exit 0
+          fi
+          git commit -m "ui-patch: ${PATCH_SUMMARY}"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"
 
       - name: Trigger APK rebuild (build.yml)
-        if: steps.patch.outputs.applied == 'true'
+        if: steps.patch.outputs.applied == 'true' && steps.compile_check.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh workflow run build.yml --ref "${{ github.ref_name }}" -f flavor=standard -f build_type=release -f create_draft=false
+
+      - name: Report rejected patch (main kept clean)
+        if: failure() && steps.compile_check.outcome == 'failure'
+        run: |
+          echo "::error::Патч не прошёл проверку компиляции и НЕ был применён к ветке main. Основной код и APK остались рабочими."

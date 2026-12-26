@@ -413,6 +413,61 @@ object UiSpecExporter {
         )
     }
 
+    suspend fun revertLastPatch(config: GitHubSyncConfig): GitHubPushResult = withContext(Dispatchers.IO) {
+        val repo = normalizeRepo(config.repo)
+        if (!repo.matches(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) {
+            return@withContext GitHubPushResult(
+                success = false,
+                message = "Неверный формат репозитория. Укажите owner/repo (например: CHEZ0K/chezokfi)."
+            )
+        }
+        val token = config.token.trim()
+        if (token.isEmpty()) {
+            return@withContext GitHubPushResult(
+                success = false,
+                message = "Введите GitHub Token (права: contents: write, actions: write)."
+            )
+        }
+        val branch = config.branch.trim().ifBlank { "main" }
+        val actionsUrl = "https://github.com/$repo/actions"
+        val dispatchBody = JSONObject().apply {
+            put("ref", branch)
+        }.toString().toRequestBody(JSON_MEDIA_TYPE)
+
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/$repo/actions/workflows/revert-last-patch.yml/dispatches")
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $token")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .post(dispatchBody)
+            .build()
+
+        return@withContext try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    GitHubPushResult(
+                        success = true,
+                        message = "Запущен откат последнего ui-patch! GitHub Actions вернёт код назад и пересоберёт APK с той же подписью.",
+                        actionsUrl = actionsUrl
+                    )
+                } else {
+                    val raw = resp.body.string()
+                    val apiMsg = runCatching { JSONObject(raw).optString("message") }.getOrDefault("")
+                    GitHubPushResult(
+                        success = false,
+                        message = "Ошибка GitHub (${resp.code}): ${apiMsg.ifBlank { "не удалось запустить revert-last-patch.yml" }}",
+                        actionsUrl = actionsUrl
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            GitHubPushResult(
+                success = false,
+                message = "Сетевая ошибка: ${e.message ?: "нет соединения"}"
+            )
+        }
+    }
+
     private suspend fun pushContentToGitHub(
         config: GitHubSyncConfig,
         repoPath: String,

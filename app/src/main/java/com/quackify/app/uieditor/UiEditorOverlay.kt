@@ -103,6 +103,7 @@ private val AmoledBorder = Color(0x2EFFFFFF)
 private val SpotifyGreen = Color(0xFF1ED760)
 private val DeleteRed = Color(0xFFFF453A)
 private val EditBlue = Color(0xFF0A84FF)
+private val RevertAmber = Color(0xFFFF9F0A)
 private val TextPrimary = Color(0xFFF5F5F7)
 private val TextSecondary = Color(0xFF9E9EA8)
 
@@ -119,7 +120,8 @@ private enum class EditorDialog {
     QUEUE,
     EXPORT_RESULT,
     GITHUB_SYNC,
-    PASTE_PATCH
+    PASTE_PATCH,
+    REVERT_PATCH
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -351,6 +353,10 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     onOpenGitHub = {
                         panelExpanded = false
                         activeDialog = EditorDialog.GITHUB_SYNC
+                    },
+                    onOpenRevert = {
+                        panelExpanded = false
+                        activeDialog = EditorDialog.REVERT_PATCH
                     },
                     onClearMasks = {
                         panelExpanded = false
@@ -684,6 +690,24 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                 onDismiss = { activeDialog = EditorDialog.NONE }
             )
         }
+
+        EditorDialog.REVERT_PATCH -> {
+            RevertPatchDialog(
+                initialConfig = store.loadGitHubConfig(),
+                onRevert = { cfg, onDone ->
+                    store.saveGitHubConfig(cfg)
+                    scope.launch {
+                        onDone(UiSpecExporter.revertLastPatch(cfg))
+                    }
+                },
+                onOpenUrl = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+                onDismiss = { activeDialog = EditorDialog.NONE }
+            )
+        }
     }
 }
 
@@ -698,6 +722,7 @@ private fun EditorControlPanel(
     onExportLocal: () -> Unit,
     onOpenPastePatch: () -> Unit,
     onOpenGitHub: () -> Unit,
+    onOpenRevert: () -> Unit,
     onClearMasks: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -771,6 +796,7 @@ private fun EditorControlPanel(
             ActionRow("Экспорт .md (с реальным кодом)", TextPrimary, onExportLocal)
             ActionRow("Применить ответ ИИ (JSON → GitHub)", SpotifyGreen, onOpenPastePatch)
             ActionRow("Отправить .md на GitHub", EditBlue, onOpenGitHub)
+            ActionRow("Откатить последний патч", RevertAmber, onOpenRevert)
             ActionRow("Сбросить маски и очередь", DeleteRed, onClearMasks)
         }
     }
@@ -1384,6 +1410,106 @@ private fun PasteAiPatchDialog(
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
                         } else {
                             Text("Отправить патч")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RevertPatchDialog(
+    initialConfig: GitHubSyncConfig,
+    onRevert: (GitHubSyncConfig, (GitHubPushResult) -> Unit) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var repo by remember { mutableStateOf(initialConfig.repo) }
+    var branch by remember { mutableStateOf(initialConfig.branch) }
+    var token by remember { mutableStateOf(initialConfig.token) }
+    var sending by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<GitHubPushResult?>(null) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .heightIn(max = 560.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = AmoledSurface,
+            border = BorderStroke(1.dp, AmoledBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Откатить последний патч", color = RevertAmber, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "GitHub Actions отменит последний коммит ui-patch: и пересоберёт APK с той же подписью — обновление встанет поверх без потери входа в Spotify.",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = repo,
+                    onValueChange = { repo = it },
+                    label = { Text("Репозиторий (owner/repo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = branch,
+                    onValueChange = { branch = it },
+                    label = { Text("Ветка") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("GitHub Token (contents/actions: write)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                result?.let { r ->
+                    Text(
+                        text = r.message,
+                        color = if (r.success) SpotifyGreen else DeleteRed,
+                        fontSize = 12.sp
+                    )
+                    if (r.actionsUrl.isNotBlank()) {
+                        OutlinedButton(onClick = { onOpenUrl(r.actionsUrl) }) {
+                            Text("Открыть Actions", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = !sending,
+                        onClick = {
+                            sending = true
+                            result = null
+                            onRevert(
+                                GitHubSyncConfig(repo, branch, initialConfig.workflowFile, token, false)
+                            ) { pushRes ->
+                                sending = false
+                                result = pushRes
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RevertAmber, contentColor = AmoledBlack)
+                    ) {
+                        if (sending) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
+                        } else {
+                            Text("Откатить")
                         }
                     }
                 }

@@ -1,0 +1,115 @@
+name: Revert Last UI Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: 'Optional commit SHA to revert (leave empty for latest ui-patch commit)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: revert-patch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  revert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Find and revert latest ui-patch commit
+        id: revert_step
+        env:
+          INPUT_SHA: ${{ github.event.inputs.target_sha }}
+        run: |
+          set -euo pipefail
+          INFO=$(python3 - <<'PY'
+          import os, re, subprocess, sys
+
+          input_sha = os.environ.get("INPUT_SHA", "").strip()
+          log_out = subprocess.check_output(
+              ["git", "log", "--no-merges", "--format=%H\t%s"],
+              text=True,
+              encoding="utf-8"
+          )
+          commits = []
+          for line in log_out.splitlines():
+              if "\t" in line:
+                  sha, subj = line.split("\t", 1)
+                  commits.append((sha.strip(), subj.strip()))
+
+          if input_sha:
+              resolved = subprocess.check_output(["git", "rev-parse", input_sha], text=True).strip()
+              subj = subprocess.check_output(["git", "log", "-1", "--format=%s", resolved], text=True).strip()
+              print(f"{resolved}\t{subj}")
+              sys.exit(0)
+
+          reverted = set()
+          for sha, subj in commits:
+              for m in re.finditer(r"reverts\s+([0-9a-f]{7,40})", subj, re.IGNORECASE):
+                  reverted.add(m.group(1).lower())
+              if subj.startswith('Revert "'):
+                  body = subprocess.check_output(
+                      ["git", "log", "-1", "--format=%b", sha],
+                      text=True,
+                      encoding="utf-8"
+                  )
+                  for m in re.finditer(r"This reverts commit\s+([0-9a-f]{7,40})", body):
+                      reverted.add(m.group(1).lower())
+
+          for sha, subj in commits:
+              if not subj.startswith("ui-patch:"):
+                  continue
+              short_sha = sha[:7].lower()
+              if sha.lower() in reverted or short_sha in reverted:
+                  continue
+              print(f"{sha}\t{subj}")
+              sys.exit(0)
+
+          print("")
+          PY
+          )
+
+          if [ -z "$INFO" ]; then
+            echo "::error::Не найдено ни одного неоткаченного коммита ui-patch: для отката."
+            exit 1
+          fi
+
+          TARGET_SHA="${INFO%%$'\t'*}"
+          TARGET_SUBJ="${INFO#*$'\t'}"
+          SHORT_SHA="${TARGET_SHA:0:7}"
+          echo "Reverting $SHORT_SHA ($TARGET_SUBJ)"
+
+          git config user.name "chezokfi-ui-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git revert --no-commit "$TARGET_SHA"; then
+            git revert --abort || true
+            echo "::error::Не удалось автоматически откатить $SHORT_SHA из-за конфликта. Откатите вручную в GitHub."
+            exit 1
+          fi
+
+          git commit -m "ui-revert: ${TARGET_SUBJ} (reverts ${SHORT_SHA})"
+          git push origin "HEAD:${{ github.ref_name }}"
+
+          {
+            echo "reverted=true"
+            echo "short_sha=${SHORT_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Trigger APK rebuild (build.yml)
+        if: steps.revert_step.outputs.reverted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run build.yml --ref "${{ github.ref_name }}" -f flavor=standard -f build_type=release -f create_draft=false
