@@ -56,44 +56,67 @@ jobs:
               data = json.load(f)
 
           summary = " ".join(str(data.get("summary", "UI edits")).splitlines()).strip() or "UI edits"
-          summary = summary[:140]
+          summary = summary[:115]
           patches = data.get("patches", [])
           if not isinstance(patches, list) or not patches:
               print("ERROR: 'patches' array is empty.")
               sys.exit(1)
 
+          total = len(patches)
           modified = []
+          applied = 0
+          skipped = []
+          originals = {}
+
           for idx, p in enumerate(patches, start=1):
               rel = str(p.get("file", "")).strip().replace("\\", "/")
               search = p.get("search", "")
               replace = p.get("replace", "")
               if ".." in rel or not allowed.match(rel):
-                  print(f"ERROR: Disallowed file path in patch #{idx}: {rel}")
-                  sys.exit(1)
+                  skipped.append(f"#{idx} ({rel}): disallowed file path")
+                  continue
               if not os.path.isfile(rel):
-                  print(f"ERROR: Target file does not exist: {rel}")
-                  sys.exit(1)
+                  skipped.append(f"#{idx} ({rel}): file does not exist")
+                  continue
               if not search:
-                  print(f"ERROR: Empty search text in patch #{idx}")
-                  sys.exit(1)
+                  skipped.append(f"#{idx} ({rel}): empty search snippet")
+                  continue
 
               with open(rel, "r", encoding="utf-8") as tf:
                   content = tf.read()
+              if rel not in originals:
+                  originals[rel] = content
 
               count = content.count(search)
               if count == 0:
-                  print(f"ERROR: Search snippet not found in {rel} (patch #{idx})")
-                  sys.exit(1)
+                  orig_count = originals[rel].count(search)
+                  if orig_count == 1:
+                      skipped.append(f"#{idx} ({rel}): overlapped with an earlier patch in same file")
+                  else:
+                      skipped.append(f"#{idx} ({rel}): search snippet not found (orig_count={orig_count})")
+                  continue
               if count > 1:
-                  print(f"ERROR: Search snippet matched {count} times in {rel} (patch #{idx}) — must be unique!")
-                  sys.exit(1)
+                  skipped.append(f"#{idx} ({rel}): search snippet matched {count} times (must be unique)")
+                  continue
 
               new_content = content.replace(search, replace, 1)
               with open(rel, "w", encoding="utf-8") as tf:
                   tf.write(new_content)
-              print(f"Applied patch #{idx}: {rel}")
+              applied += 1
+              print(f"Applied patch #{idx}/{total}: {rel}")
               if rel not in modified:
                   modified.append(rel)
+
+          print(f"\n=== PATCH REPORT: applied {applied}/{total}, skipped {len(skipped)} ===")
+          for s in skipped:
+              print(f"::warning::SKIPPED patch {s}")
+
+          if applied == 0:
+              print("::error::Ни один патч не применился! Проверьте список пропущенных патчей выше.")
+              sys.exit(1)
+
+          stats_suffix = f" ({applied}/{total} applied, {len(skipped)} skipped)" if skipped else f" ({applied}/{total})"
+          final_summary = f"{summary}{stats_suffix}"
 
           mod_list_path = os.path.join(os.environ["RUNNER_TEMP"], "modified_files.txt")
           with open(mod_list_path, "w", encoding="utf-8") as mf:
@@ -101,8 +124,10 @@ jobs:
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write("applied=true\n")
-              out.write(f"summary<<EOF_SUMMARY\n{summary}\nEOF_SUMMARY\n")
+              out.write(f"summary<<EOF_SUMMARY\n{final_summary}\nEOF_SUMMARY\n")
               out.write(f"patch_file={patch_path}\n")
+              out.write(f"applied_count={applied}\n")
+              out.write(f"skipped_count={len(skipped)}\n")
           PY
 
       - name: Set up JDK 21 for compile check
