@@ -719,6 +719,19 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }
                 },
+                onSaveJsonAndUpload = { repo, branch, normalizedJson ->
+                    val savedName = UiSpecExporter.savePatchJsonToDownloads(context, normalizedJson)
+                    UiSpecExporter.copyToClipboard(context, "chezokfi_patch.json", normalizedJson)
+                    if (savedName != null) {
+                        showToast("Сохранено в Downloads/$savedName — нажмите Choose your files → выберите файл → Commit!")
+                    } else {
+                        showToast("Не удалось сохранить файл — JSON скопирован в буфер.")
+                    }
+                    runCatching {
+                        val url = UiSpecExporter.buildGitHubUploadUrl(repo, branch)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
                 onOpenHelp = { activeDialog = EditorDialog.HELP_GUIDE },
                 onApplyAndPush = { cfg, rawText, onDone ->
                     store.saveGitHubConfig(cfg)
@@ -1498,6 +1511,7 @@ private fun PasteAiPatchDialog(
     initialHint: String,
     onReadSmartPatch: () -> PatchValidationResult.Valid?,
     onOpenBrowserPatch: (String, String, String) -> Unit,
+    onSaveJsonAndUpload: (String, String, String) -> Unit,
     onOpenHelp: () -> Unit,
     onApplyAndPush: (GitHubSyncConfig, String, (GitHubPushResult) -> Unit) -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -1702,29 +1716,71 @@ private fun PasteAiPatchDialog(
                         modifier = Modifier.weight(0.8f)
                     )
                 }
-                OutlinedButton(
-                    enabled = combinedValid != null,
-                    onClick = {
-                        val valid = combinedValid ?: return@OutlinedButton
-                        onOpenBrowserPatch(repo, branch, valid.normalizedJson)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (combinedValid != null) SpotifyGreen else AmoledBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val label = if (combinedValid != null && (collectedParts.isNotEmpty())) {
-                        "Открыть GitHub (БЕЗ токена · ${combinedValid.patchCount} правок)"
-                    } else {
-                        "Открыть GitHub в браузере (БЕЗ токена)"
-                    }
+                val isTooBigForPaste =
+                    combinedValid != null && combinedValid.normalizedJson.length > UiSpecExporter.SAFE_PASTE_CHAR_LIMIT
+
+                if (isTooBigForPaste && combinedValid != null) {
                     Text(
-                        label,
-                        color = if (combinedValid != null) SpotifyGreen else TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        "⚠ Большой патч (${combinedValid.normalizedJson.length} симв.) — телефон может обрезать вставку текста на 20 000! Рекомендуем загрузить файлом .json (лимита нет).",
+                        color = RevertAmber,
+                        fontSize = 11.sp
                     )
+                    Button(
+                        onClick = { onSaveJsonAndUpload(repo, branch, combinedValid.normalizedJson) },
+                        colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = AmoledBlack),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Сохранить .json + Upload (${combinedValid.patchCount} правок)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenBrowserPatch(repo, branch, combinedValid.normalizedJson) },
+                        border = BorderStroke(1.dp, AmoledBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Всё равно скопировать и открыть текст",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        enabled = combinedValid != null,
+                        onClick = {
+                            val valid = combinedValid ?: return@OutlinedButton
+                            onOpenBrowserPatch(repo, branch, valid.normalizedJson)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (combinedValid != null) SpotifyGreen else AmoledBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val label = if (combinedValid != null && collectedParts.isNotEmpty()) {
+                            "Открыть GitHub (БЕЗ токена · ${combinedValid.patchCount} правок)"
+                        } else {
+                            "Открыть GitHub в браузере (БЕЗ токена)"
+                        }
+                        Text(
+                            label,
+                            color = if (combinedValid != null) SpotifyGreen else TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (combinedValid != null) {
+                        TextButton(
+                            onClick = { onSaveJsonAndUpload(repo, branch, combinedValid.normalizedJson) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text("Или сохранить файлом .json + Upload", color = EditBlue, fontSize = 11.sp)
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = AmoledBorder)

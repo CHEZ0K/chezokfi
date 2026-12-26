@@ -55,6 +55,7 @@ object UiSpecExporter {
     private const val MAX_IMPORT_LINES = 220
     private const val MAX_DUP_SNIPPETS = 2
     const val MAX_EXPORT_PART_BYTES = 40_000
+    const val SAFE_PASTE_CHAR_LIMIT = 18_000
     private val BOILERPLATE_PREFIXES = listOf(
         "modifier =",
         "style =",
@@ -444,6 +445,17 @@ object UiSpecExporter {
         return "https://github.com/$cleanRepo/new/$cleanBranch/ui_edits?filename=patch_${timestamp()}.json"
     }
 
+    fun buildGitHubUploadUrl(repo: String, branch: String): String {
+        val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
+        val cleanBranch = branch.trim().ifBlank { "main" }
+        return "https://github.com/$cleanRepo/upload/$cleanBranch/ui_edits"
+    }
+
+    fun savePatchJsonToDownloads(context: Context, jsonContent: String): String? {
+        val fileName = "patch_${timestamp()}.json"
+        return if (saveToDownloads(context, fileName, jsonContent, "application/json")) fileName else null
+    }
+
     private fun extractBalancedJsonObjects(text: String): List<String> {
         val results = mutableListOf<String>()
         var i = 0
@@ -634,13 +646,18 @@ object UiSpecExporter {
         return LocalExportResult(fileName, markdown, shareUri, savedToDownloads, message)
     }
 
-    private fun saveToDownloads(context: Context, fileName: String, content: String): Boolean {
+    private fun saveToDownloads(
+        context: Context,
+        fileName: String,
+        content: String,
+        mimeType: String = "text/markdown"
+    ): Boolean {
         return try {
             val bytes = content.toByteArray(Charsets.UTF_8)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                    put(MediaStore.Downloads.MIME_TYPE, "text/markdown")
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
                     put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
