@@ -147,12 +147,23 @@ data class GitHubSyncConfig(
     val triggerWorkflow: Boolean = true
 )
 
+data class ExportPart(
+    val index: Int,
+    val total: Int,
+    val fileName: String,
+    val markdown: String,
+    val shareUri: Uri?,
+    val savedToDownloads: Boolean,
+    val editCount: Int
+)
+
 data class LocalExportResult(
     val fileName: String,
     val markdown: String,
     val shareUri: Uri?,
     val savedToDownloads: Boolean,
-    val message: String
+    val message: String,
+    val parts: List<ExportPart> = emptyList()
 )
 
 data class GitHubPushResult(

@@ -54,6 +54,7 @@ object UiSpecExporter {
     private const val DUP_SNIPPET_RADIUS = 18
     private const val MAX_IMPORT_LINES = 220
     private const val MAX_DUP_SNIPPETS = 2
+    const val MAX_EXPORT_PART_BYTES = 40_000
     private val BOILERPLATE_PREFIXES = listOf(
         "modifier =",
         "style =",
@@ -91,17 +92,23 @@ object UiSpecExporter {
      * Kotlin snippets from the public GitHub repo (no token needed!) so free AI chats
      * like DeepSeek/Gemini/ChatGPT see the REAL code and can produce exact patches.
      */
-    suspend fun buildMarkdownWithRealCode(
+    /**
+     * Generates one or more self-contained `.md` parts, automatically splitting when the
+     * total UTF-8 size exceeds [MAX_EXPORT_PART_BYTES] (~40 KB / ~12K tokens) so free AI
+     * web chats like DeepSeek never silently truncate the file.
+     */
+    suspend fun buildMarkdownPartsWithRealCode(
         context: Context,
         items: List<UiEditItem>,
         repoConfig: GitHubSyncConfig,
         screenWidthPx: Int,
         screenHeightPx: Int,
         density: Float
-    ): String = withContext(Dispatchers.IO) {
+    ): List<Pair<Int, String>> = withContext(Dispatchers.IO) {
         val repo = normalizeRepo(repoConfig.repo).ifBlank { "CHEZ0K/chezokfi" }
         val branch = repoConfig.branch.trim().ifBlank { "main" }
 
+        // Pre-fetch snippets & imports once (cached in memory for instant chunking)
         val snippetsByItemId = HashMap<String, List<CodeSnippet>>()
         val locationsByItemId = HashMap<String, List<SourceLocation>>()
         val importsByFile = LinkedHashMap<String, String>()
@@ -126,19 +133,71 @@ object UiSpecExporter {
             snippetsByItemId[item.id] = snippets
         }
 
-        buildMarkdown(
-            context = context,
-            items = items,
-            repo = repo,
-            branch = branch,
-            importsByFile = importsByFile,
-            locationsByItemId = locationsByItemId,
-            snippetsByItemId = snippetsByItemId,
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx,
-            density = density
-        )
+        fun renderChunk(chunk: List<UiEditItem>, partLabel: String): String {
+            val chunkImports = LinkedHashMap<String, String>()
+            chunk.forEach { it ->
+                snippetsByItemId[it.id].orEmpty().forEach { sn ->
+                    val imp = importsByFile[sn.location.file]
+                    if (!imp.isNullOrBlank() && !chunkImports.containsKey(sn.location.file)) {
+                        chunkImports[sn.location.file] = imp
+                    }
+                }
+            }
+            return buildMarkdown(
+                context = context,
+                items = chunk,
+                repo = repo,
+                branch = branch,
+                importsByFile = chunkImports,
+                locationsByItemId = locationsByItemId,
+                snippetsByItemId = snippetsByItemId,
+                screenWidthPx = screenWidthPx,
+                screenHeightPx = screenHeightPx,
+                density = density,
+                partLabel = partLabel
+            )
+        }
+
+        val single = renderChunk(items, "")
+        if (items.size <= 1 || single.toByteArray(Charsets.UTF_8).size <= MAX_EXPORT_PART_BYTES) {
+            return@withContext listOf(items.size to single)
+        }
+
+        val chunks = mutableListOf<List<UiEditItem>>()
+        var current = mutableListOf<UiEditItem>()
+        for (item in items) {
+            val trial = current + item
+            val trialSize = renderChunk(trial, " (Часть 99 из 99)").toByteArray(Charsets.UTF_8).size
+            if (current.isNotEmpty() && trialSize > MAX_EXPORT_PART_BYTES) {
+                chunks.add(current)
+                current = mutableListOf(item)
+            } else {
+                current.add(item)
+            }
+        }
+        if (current.isNotEmpty()) chunks.add(current)
+
+        val total = chunks.size
+        chunks.mapIndexed { idx, chunk ->
+            chunk.size to renderChunk(chunk, " (Часть ${idx + 1} из $total)")
+        }
     }
+
+    suspend fun buildMarkdownWithRealCode(
+        context: Context,
+        items: List<UiEditItem>,
+        repoConfig: GitHubSyncConfig,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+        density: Float
+    ): String = buildMarkdownPartsWithRealCode(
+        context = context,
+        items = items,
+        repoConfig = repoConfig,
+        screenWidthPx = screenWidthPx,
+        screenHeightPx = screenHeightPx,
+        density = density
+    ).joinToString("\n\n---\n\n") { it.second }
 
     private fun extractImportsBlock(lines: List<String>): String {
         val result = mutableListOf<String>()
@@ -228,7 +287,8 @@ object UiSpecExporter {
         snippetsByItemId: Map<String, List<CodeSnippet>>,
         screenWidthPx: Int,
         screenHeightPx: Int,
-        density: Float
+        density: Float,
+        partLabel: String = ""
     ): String {
         val deletions = items.filter { it.type == EditItemType.DELETE }
         val edits = items.filter { it.type == EditItemType.EDIT }
@@ -240,7 +300,7 @@ object UiSpecExporter {
         fun Int.toDp(): Int = (this / density.coerceAtLeast(1f)).toInt()
 
         return buildString {
-            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ (НЕ ИГНОРИРОВАТЬ)")
+            appendLine("# ИНСТРУКЦИЯ ДЛЯ НЕЙРОСЕТИ (НЕ ИГНОРИРОВАТЬ)$partLabel")
             appendLine()
             appendLine(
                 "Ты эксперт по Kotlin + Jetpack Compose в проекте **chezokfi** (`$repo`, ветка `$branch`)."
@@ -505,6 +565,54 @@ object UiSpecExporter {
             return PatchValidationResult.Valid(normalized, summary, cleanPatches.length())
         }
         return PatchValidationResult.Invalid(lastError)
+    }
+
+    fun mergeValidPatches(parts: List<PatchValidationResult.Valid>): PatchValidationResult.Valid? {
+        if (parts.isEmpty()) return null
+        if (parts.size == 1) return parts.first()
+        val combinedPatches = JSONArray()
+        val summaries = mutableListOf<String>()
+        for (part in parts) {
+            val obj = runCatching { JSONObject(part.normalizedJson) }.getOrNull() ?: continue
+            val arr = obj.optJSONArray("patches") ?: continue
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                combinedPatches.put(p)
+            }
+            if (part.summary.isNotBlank()) summaries.add(part.summary)
+        }
+        if (combinedPatches.length() == 0) return null
+        val mergedSummary = if (summaries.size == 1) {
+            summaries.first()
+        } else {
+            "Merged ${parts.size} parts (${combinedPatches.length()} patches): ${summaries.first().take(80)}"
+        }
+        val normalized = JSONObject().apply {
+            put("summary", mergedSummary)
+            put("patches", combinedPatches)
+        }.toString(2)
+        return PatchValidationResult.Valid(normalized, mergedSummary, combinedPatches.length())
+    }
+
+    fun exportPartsLocally(context: Context, rawParts: List<Pair<Int, String>>): LocalExportResult {
+        if (rawParts.size <= 1) {
+            val singleMd = rawParts.firstOrNull()?.second.orEmpty()
+            return exportLocally(context, singleMd)
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val total = rawParts.size
+        val exported = rawParts.mapIndexed { idx, (count, md) ->
+            val partNum = idx + 1
+            val fileName = "chezokfi_ui_spec_${stamp}_part${partNum}of${total}.md"
+            val saved = saveToDownloads(context, fileName, md)
+            val uri = saveForShare(context, fileName, md)
+            ExportPart(partNum, total, fileName, md, uri, saved, count)
+        }
+        val first = exported.first()
+        copyToClipboard(context, first.fileName, first.markdown)
+        val savedCount = exported.count { it.savedToDownloads }
+        val message = "Объём правок большой для одного чата — разбито на $total части (~до 40 КБ). Сохранено в Downloads: $savedCount/$total. Часть 1 скопирована в буфер — отправляйте их в ИИ по очереди!"
+        return LocalExportResult(first.fileName, first.markdown, first.shareUri, savedCount == total, message, exported)
     }
 
     fun exportLocally(context: Context, markdown: String): LocalExportResult {

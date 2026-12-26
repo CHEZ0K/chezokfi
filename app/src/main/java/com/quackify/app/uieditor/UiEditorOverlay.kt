@@ -342,7 +342,7 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                             exporting = true
                             showToast("Подгружаю реальный Kotlin-код с GitHub...")
                             scope.launch {
-                                val md = UiSpecExporter.buildMarkdownWithRealCode(
+                                val parts = UiSpecExporter.buildMarkdownPartsWithRealCode(
                                     context = context,
                                     items = queue.toList(),
                                     repoConfig = store.loadGitHubConfig(),
@@ -350,7 +350,7 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                                     screenHeightPx = parentHeightPx.toInt(),
                                     density = density.density
                                 )
-                                exportResult = UiSpecExporter.exportLocally(context, md)
+                                exportResult = UiSpecExporter.exportPartsLocally(context, parts)
                                 exporting = false
                                 activeDialog = EditorDialog.EXPORT_RESULT
                             }
@@ -626,6 +626,19 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
             if (res != null) {
                 ExportDialog(
                     result = res,
+                    onCopyPart = { part ->
+                        UiSpecExporter.copyToClipboard(context, part.fileName, part.markdown)
+                        showToast("Скопирована часть ${part.index}/${part.total}")
+                    },
+                    onSharePart = { part ->
+                        val uri = part.shareUri ?: return@ExportDialog
+                        context.startActivity(
+                            Intent.createChooser(
+                                UiSpecExporter.createShareIntent(uri, part.fileName),
+                                "Отправить часть ${part.index}/${part.total}"
+                            )
+                        )
+                    },
                     onShare = {
                         val uri = res.shareUri ?: return@ExportDialog
                         context.startActivity(
@@ -1219,9 +1232,106 @@ private fun QueueDialog(
 @Composable
 private fun ExportDialog(
     result: LocalExportResult,
+    onCopyPart: (ExportPart) -> Unit,
+    onSharePart: (ExportPart) -> Unit,
     onShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (result.parts.size > 1) {
+        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .heightIn(max = 600.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = AmoledSurface,
+                border = BorderStroke(1.dp, AmoledBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Разбито на ${result.parts.size} части",
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(result.message, color = TextSecondary, fontSize = 12.sp)
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(result.parts, key = { it.index }) { part ->
+                            val kb = part.markdown.toByteArray(Charsets.UTF_8).size / 1024
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AmoledCard)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Часть ${part.index}/${part.total}",
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "${part.editCount} правок · ~${kb} КБ",
+                                        color = TextSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onCopyPart(part) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("Копия", fontSize = 11.sp)
+                                    }
+                                    if (part.shareUri != null) {
+                                        Button(
+                                            onClick = { onSharePart(part) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SpotifyGreen,
+                                                contentColor = AmoledBlack
+                                            )
+                                        ) {
+                                            Text("Отпр.", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Совет: отправляйте части в DeepSeek по очереди, а ответы складывайте в «Применить ответ ИИ → + В сборку».",
+                        color = SpotifyGreen,
+                        fontSize = 11.sp
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = AmoledBlack)
+                        ) {
+                            Text("Готово")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AmoledSurface,
@@ -1398,11 +1508,19 @@ private fun PasteAiPatchDialog(
     var token by remember { mutableStateOf(initialConfig.token) }
     var patchText by remember { mutableStateOf(initialText) }
     var clipHint by remember { mutableStateOf(initialHint) }
+    val collectedParts = remember { mutableStateListOf<PatchValidationResult.Valid>() }
     var sending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<GitHubPushResult?>(null) }
 
     val validation = remember(patchText) {
         if (patchText.isBlank()) null else UiSpecExporter.parseAndValidatePatch(patchText)
+    }
+    val combinedValid = remember(collectedParts.toList(), validation) {
+        val all = buildList {
+            addAll(collectedParts)
+            if (validation is PatchValidationResult.Valid) add(validation)
+        }
+        UiSpecExporter.mergeValidPatches(all)
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1469,6 +1587,27 @@ private fun PasteAiPatchDialog(
                     ) {
                         Text("Вставить JSON", fontSize = 11.sp)
                     }
+                    OutlinedButton(
+                        enabled = validation is PatchValidationResult.Valid,
+                        onClick = {
+                            val v = validation as? PatchValidationResult.Valid ?: return@OutlinedButton
+                            collectedParts.add(v)
+                            patchText = ""
+                            clipHint = "Часть #${collectedParts.size} добавлена (${v.patchCount} правок). Вставьте следующий ответ ИИ или отправляйте всё разом!"
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (validation is PatchValidationResult.Valid) SpotifyGreen else AmoledBorder
+                        ),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            "+ В сборку",
+                            fontSize = 11.sp,
+                            color = if (validation is PatchValidationResult.Valid) SpotifyGreen else TextSecondary
+                        )
+                    }
                     if (patchText.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { patchText = ""; result = null },
@@ -1476,6 +1615,51 @@ private fun PasteAiPatchDialog(
                             modifier = Modifier.height(32.dp)
                         ) {
                             Text("Очистить", fontSize = 11.sp, color = TextSecondary)
+                        }
+                    }
+                }
+
+                if (collectedParts.isNotEmpty()) {
+                    val totalCollected = collectedParts.sumOf { it.patchCount }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AmoledCard)
+                            .border(1.dp, SpotifyGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Накоплено частей: ${collectedParts.size} · Всего правок: $totalCollected",
+                            color = SpotifyGreen,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        collectedParts.forEachIndexed { idx, part ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "#${idx + 1}: ${part.patchCount} правок — ${part.summary.take(36)}",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "✕",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { collectedParts.removeAt(idx) }
+                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1519,20 +1703,25 @@ private fun PasteAiPatchDialog(
                     )
                 }
                 OutlinedButton(
-                    enabled = validation is PatchValidationResult.Valid,
+                    enabled = combinedValid != null,
                     onClick = {
-                        val valid = validation as? PatchValidationResult.Valid ?: return@OutlinedButton
+                        val valid = combinedValid ?: return@OutlinedButton
                         onOpenBrowserPatch(repo, branch, valid.normalizedJson)
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (validation is PatchValidationResult.Valid) SpotifyGreen else AmoledBorder
+                        if (combinedValid != null) SpotifyGreen else AmoledBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val label = if (combinedValid != null && (collectedParts.isNotEmpty())) {
+                        "Открыть GitHub (БЕЗ токена · ${combinedValid.patchCount} правок)"
+                    } else {
+                        "Открыть GitHub в браузере (БЕЗ токена)"
+                    }
                     Text(
-                        "Открыть GitHub в браузере (БЕЗ токена)",
-                        color = if (validation is PatchValidationResult.Valid) SpotifyGreen else TextSecondary,
+                        label,
+                        color = if (combinedValid != null) SpotifyGreen else TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1589,13 +1778,14 @@ private fun PasteAiPatchDialog(
                     TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        enabled = !sending && validation is PatchValidationResult.Valid && token.isNotBlank(),
+                        enabled = !sending && combinedValid != null && token.isNotBlank(),
                         onClick = {
+                            val payload = combinedValid ?: return@Button
                             sending = true
                             result = null
                             onApplyAndPush(
                                 GitHubSyncConfig(repo, branch, initialConfig.workflowFile, token, false),
-                                patchText
+                                payload.normalizedJson
                             ) { pushRes ->
                                 sending = false
                                 result = pushRes
@@ -1606,7 +1796,12 @@ private fun PasteAiPatchDialog(
                         if (sending) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
                         } else {
-                            Text("Отправить (токен)")
+                            Text(
+                                if (combinedValid != null && collectedParts.isNotEmpty())
+                                    "Отправить (${combinedValid.patchCount})"
+                                else
+                                    "Отправить (токен)"
+                            )
                         }
                     }
                 }
