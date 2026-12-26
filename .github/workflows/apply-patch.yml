@@ -75,9 +75,11 @@ jobs:
           set -o pipefail
           ./gradlew :ui:compileReleaseKotlin :app:compileStandardReleaseKotlin :app:processStandardReleaseResources --stacktrace 2>&1 | tee "${RUNNER_TEMP}/gradle_compile.log"
 
-      - name: Generate AI repair prompt (ui_edits/last_error_for_ai.md) on failure
+      - name: Generate AI repair prompt + save pending.json on failure
         id: repair_gen
         if: steps.patch.outputs.repair_ready == 'true' || steps.compile_check.outcome == 'failure'
+        env:
+          EFFECTIVE_PATCH: ${{ steps.patch.outputs.patch_file }}
         run: |
           python3 .github/scripts/patch_engine.py report-error \
             --gradle-log "${RUNNER_TEMP}/gradle_compile.log" \
@@ -85,16 +87,25 @@ jobs:
             --title "Ошибка применения или компиляции UI-патча" \
             --repo "${{ github.repository }}" \
             --branch "${{ github.ref_name }}"
-          git checkout -- . ':!ui_edits/last_error_for_ai.md' || true
+          cp ui_edits/last_error_for_ai.md "${RUNNER_TEMP}/last_error_for_ai.md"
+          if [ -n "${EFFECTIVE_PATCH}" ] && [ -f "${EFFECTIVE_PATCH}" ]; then
+            cp "${EFFECTIVE_PATCH}" "${RUNNER_TEMP}/pending_save.json"
+          fi
+          git checkout -- .
+          mkdir -p ui_edits
+          cp "${RUNNER_TEMP}/last_error_for_ai.md" ui_edits/last_error_for_ai.md
+          if [ -f "${RUNNER_TEMP}/pending_save.json" ]; then
+            cp "${RUNNER_TEMP}/pending_save.json" ui_edits/pending.json
+          fi
           git config user.name "chezokfi-ui-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ui_edits/last_error_for_ai.md
+          git add ui_edits/last_error_for_ai.md ui_edits/pending.json 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m "ui-repair: save last_error_for_ai.md for AI self-fix"
+            git commit -m "ui-repair: save last_error_for_ai.md and pending.json for AI self-fix"
             git pull --rebase origin "${{ github.ref_name }}"
             git push origin "HEAD:${{ github.ref_name }}"
           fi
-          echo "::error::Патч не прошёл проверку — main остался чистым! Готовый промпт починки сохранён в ui_edits/last_error_for_ai.md (нажмите «Починить ошибку с ИИ» в приложении)."
+          echo "::error::Патч не прошёл проверку — main остался чистым! Готовый промпт починки сохранён в ui_edits/last_error_for_ai.md, а патч — в ui_edits/pending.json (отправьте только маленький fix-JSON от ИИ, он склеится автоматически!)."
           exit 1
 
       - name: Commit validated patch + archive module to ui_edits/active/
@@ -111,6 +122,9 @@ jobs:
           git add ui_edits/active/ 2>/dev/null || true
           if [ -f ui_edits/last_error_for_ai.md ]; then
             git rm -f ui_edits/last_error_for_ai.md
+          fi
+          if [ -f ui_edits/pending.json ]; then
+            git rm -f ui_edits/pending.json
           fi
           if git diff --cached --quiet; then
             echo "No effective source changes to commit."

@@ -213,6 +213,58 @@ def write_repair_md(out_path: str, title: str, errors: list[str], file_lines: di
     print(f"Wrote AI repair prompt: {out_path} ({os.path.getsize(out_path)} bytes)")
 
 
+def merge_pending_if_needed(patch_path: str) -> tuple[str, bool]:
+    """
+    If a previous patch failed compilation (pending.json exists, or last_error_for_ai.md
+    exists alongside a previous patch_*.json) and the newly submitted patch is a small
+    fix (<= 10 patches), auto-merge them so users never have to re-paste all 50+ patches!
+    """
+    try:
+        new_data = json.load(open(patch_path, "r", encoding="utf-8"))
+    except Exception:
+        return patch_path, False
+
+    new_patches = new_data.get("patches", [])
+    if not isinstance(new_patches, list) or not new_patches or len(new_patches) > 10:
+        return patch_path, False
+
+    base_path = ""
+    if os.path.isfile("ui_edits/pending.json"):
+        base_path = "ui_edits/pending.json"
+    elif os.path.isfile("ui_edits/last_error_for_ai.md"):
+        candidates = sorted(
+            p for p in glob.glob("ui_edits/patch_*.json")
+            if os.path.abspath(p) != os.path.abspath(patch_path)
+        )
+        if candidates:
+            base_path = candidates[-1]
+
+    if not base_path:
+        return patch_path, False
+
+    try:
+        base_data = json.load(open(base_path, "r", encoding="utf-8"))
+    except Exception:
+        return patch_path, False
+
+    base_patches = base_data.get("patches", [])
+    if not isinstance(base_patches, list) or not base_patches:
+        return patch_path, False
+
+    # Never merge a file with itself or tiny unrelated edits when base isn't a real patch
+    merged_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "merged_pending_patch.json")
+    base_summary = str(base_data.get("summary", "UI edits")).strip()
+    fix_summary = str(new_data.get("summary", "AI fix")).strip()
+    merged = {
+        "summary": f"{base_summary[:75]} + fix: {fix_summary[:35]}",
+        "patches": base_patches + new_patches,
+    }
+    with open(merged_path, "w", encoding="utf-8") as mf:
+        json.dump(merged, mf, ensure_ascii=False, indent=2)
+    print(f"Auto-merged pending patch ({base_path}: {len(base_patches)} patches) + fix ({patch_path}: {len(new_patches)} patches) -> {len(merged['patches'])} total!")
+    return merged_path, True
+
+
 def cmd_apply(args):
     originals = {}
     modified = []
@@ -220,6 +272,7 @@ def cmd_apply(args):
     total_applied = 0
     total_count = 0
     summaries = []
+    used_pending = False
 
     if args.mode == "single":
         patch_path = args.patch_file.strip()
@@ -232,11 +285,12 @@ def cmd_apply(args):
         if not os.path.exists(patch_path):
             print(f"ERROR: Patch file not found: {patch_path}")
             return 1
-        a, t, s = apply_patch_file(patch_path, originals, modified, skipped)
+        effective_patch_path, used_pending = merge_pending_if_needed(patch_path)
+        a, t, s = apply_patch_file(effective_patch_path, originals, modified, skipped)
         total_applied += a
         total_count += t
         summaries.append(s)
-        patch_files_used = [patch_path]
+        patch_files_used = [effective_patch_path]
     else:
         patch_files_used = sorted(glob.glob("ui_edits/active/*.json"))
         if not patch_files_used:
@@ -289,6 +343,7 @@ def cmd_apply(args):
             out.write(f"applied_count={total_applied}\n")
             out.write(f"skipped_count={len(skipped)}\n")
             out.write(f"active_count={len(patch_files_used)}\n")
+            out.write(f"used_pending={'true' if used_pending else 'false'}\n")
 
     return 0
 
@@ -331,6 +386,8 @@ def cmd_archive(args):
         return 0
     os.makedirs("ui_edits/active", exist_ok=True)
     base = os.path.basename(src)
+    if base == "merged_pending_patch.json":
+        base = f"patch_merged_{time.strftime('%Y%m%d_%H%M%S')}.json"
     dst = os.path.join("ui_edits/active", base)
     if os.path.abspath(src) != os.path.abspath(dst):
         shutil.copy2(src, dst)
