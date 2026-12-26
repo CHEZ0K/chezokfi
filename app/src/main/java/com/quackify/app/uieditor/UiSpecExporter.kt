@@ -356,10 +356,81 @@ object UiSpecExporter {
         }
     }
 
+    fun looksLikeGitHubToken(raw: String): Boolean {
+        val t = raw.trim()
+        return t.startsWith("ghp_") ||
+            t.startsWith("github_pat_") ||
+            t.startsWith("gho_") ||
+            t.startsWith("ghu_") ||
+            t.startsWith("ghs_") ||
+            t.startsWith("ghr_")
+    }
+
+    fun extractCleanPatchForAutoPaste(rawText: String): PatchValidationResult.Valid? {
+        val t = rawText.trim()
+        if (t.isEmpty() || looksLikeGitHubToken(t)) return null
+        return parseAndValidatePatch(t) as? PatchValidationResult.Valid
+    }
+
+    fun copyToClipboard(context: Context, label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    fun buildGitHubNewPatchUrl(repo: String, branch: String): String {
+        val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
+        val cleanBranch = branch.trim().ifBlank { "main" }
+        return "https://github.com/$cleanRepo/new/$cleanBranch/ui_edits?filename=patch_${timestamp()}.json"
+    }
+
+    private fun extractBalancedJsonObjects(text: String): List<String> {
+        val results = mutableListOf<String>()
+        var i = 0
+        while (i < text.length) {
+            if (text[i] == '{') {
+                var depth = 0
+                var inString = false
+                var escaped = false
+                var j = i
+                while (j < text.length) {
+                    val ch = text[j]
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false
+                        } else if (ch == '\\') {
+                            escaped = true
+                        } else if (ch == '"') {
+                            inString = false
+                        }
+                    } else {
+                        when (ch) {
+                            '"' -> inString = true
+                            '{' -> depth++
+                            '}' -> {
+                                depth--
+                                if (depth == 0) {
+                                    results.add(text.substring(i, j + 1))
+                                    i = j
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    j++
+                }
+            }
+            i++
+        }
+        return results
+    }
+
     fun parseAndValidatePatch(rawText: String): PatchValidationResult {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
             return PatchValidationResult.Invalid("Текст пустой. Скопируйте JSON-ответ нейросети.")
+        }
+        if (looksLikeGitHubToken(trimmed)) {
+            return PatchValidationResult.Invalid("Похоже, вы вставили GitHub-токен вместо JSON-патча. Токен нужно вставлять в отдельное поле ниже.")
         }
 
         val candidates = mutableListOf<String>()
@@ -368,6 +439,11 @@ object UiSpecExporter {
             val s = inner.indexOf('{')
             val e = inner.lastIndexOf('}')
             if (s in 0 until e) candidates.add(inner.substring(s, e + 1))
+        }
+        extractBalancedJsonObjects(trimmed).asReversed().forEach { obj ->
+            if (obj.contains("\"patches\"") && !candidates.contains(obj)) {
+                candidates.add(obj)
+            }
         }
         val fs = trimmed.indexOf('{')
         val fe = trimmed.lastIndexOf('}')

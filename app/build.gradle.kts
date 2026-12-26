@@ -86,8 +86,8 @@ android {
         applicationId = "com.quackify.app"
         minSdk = 24
         targetSdk = 37
-        versionCode = 26121308
-        versionName = "0.14.26.12.20"
+        versionCode = 26121309
+        versionName = "0.14.26.12.21"
         multiDexEnabled = true
 
         ndk {

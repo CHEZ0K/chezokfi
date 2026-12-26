@@ -121,7 +121,8 @@ private enum class EditorDialog {
     EXPORT_RESULT,
     GITHUB_SYNC,
     PASTE_PATCH,
-    REVERT_PATCH
+    REVERT_PATCH,
+    HELP_GUIDE
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -357,6 +358,10 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     onOpenRevert = {
                         panelExpanded = false
                         activeDialog = EditorDialog.REVERT_PATCH
+                    },
+                    onOpenHelp = {
+                        panelExpanded = false
+                        activeDialog = EditorDialog.HELP_GUIDE
                     },
                     onClearMasks = {
                         panelExpanded = false
@@ -657,12 +662,42 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
             val clipboard = remember(context) {
                 context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             }
-            val clipText = remember {
+            val readClipboard: () -> String = {
                 clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            }
+            val initialClip = remember { readClipboard() }
+            val initialAutoPatch = remember(initialClip) {
+                UiSpecExporter.extractCleanPatchForAutoPaste(initialClip)
+            }
+            val initialClipHint = remember(initialClip, initialAutoPatch) {
+                when {
+                    initialAutoPatch != null -> ""
+                    initialClip.isBlank() -> ""
+                    UiSpecExporter.looksLikeGitHubToken(initialClip) ->
+                        "В буфере сейчас GitHub-токен — он не подставлен в поле патча."
+                    initialClip.trimStart().startsWith("# ИНСТРУКЦИЯ") ->
+                        "В буфере всё ещё .md-инструкция — сначала скопируйте JSON-ответ нейросети."
+                    else ->
+                        "В буфере не найден JSON-патч — поле оставлено пустым."
+                }
             }
             PasteAiPatchDialog(
                 initialConfig = store.loadGitHubConfig(),
-                initialText = clipText,
+                initialText = initialAutoPatch?.normalizedJson.orEmpty(),
+                initialHint = initialClipHint,
+                onReadSmartPatch = {
+                    val clip = readClipboard()
+                    UiSpecExporter.extractCleanPatchForAutoPaste(clip)
+                },
+                onOpenBrowserPatch = { repo, branch, normalizedJson ->
+                    UiSpecExporter.copyToClipboard(context, "chezokfi_patch.json", normalizedJson)
+                    showToast("Чистый JSON скопирован — вставьте его в GitHub и нажмите Commit!")
+                    runCatching {
+                        val url = UiSpecExporter.buildGitHubNewPatchUrl(repo, branch)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+                onOpenHelp = { activeDialog = EditorDialog.HELP_GUIDE },
                 onApplyAndPush = { cfg, rawText, onDone ->
                     store.saveGitHubConfig(cfg)
                     when (val validated = UiSpecExporter.parseAndValidatePatch(rawText)) {
@@ -708,6 +743,18 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                 onDismiss = { activeDialog = EditorDialog.NONE }
             )
         }
+
+        EditorDialog.HELP_GUIDE -> {
+            HelpGuideDialog(
+                repo = store.loadGitHubConfig().repo.ifBlank { "CHEZ0K/chezokfi" },
+                onOpenUrl = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+                onDismiss = { activeDialog = EditorDialog.NONE }
+            )
+        }
     }
 }
 
@@ -723,6 +770,7 @@ private fun EditorControlPanel(
     onOpenPastePatch: () -> Unit,
     onOpenGitHub: () -> Unit,
     onOpenRevert: () -> Unit,
+    onOpenHelp: () -> Unit,
     onClearMasks: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -797,6 +845,7 @@ private fun EditorControlPanel(
             ActionRow("Применить ответ ИИ (JSON → GitHub)", SpotifyGreen, onOpenPastePatch)
             ActionRow("Отправить .md на GitHub", EditBlue, onOpenGitHub)
             ActionRow("Откатить последний патч", RevertAmber, onOpenRevert)
+            ActionRow("Как собрать? (гид)", TextSecondary, onOpenHelp)
             ActionRow("Сбросить маски и очередь", DeleteRed, onClearMasks)
         }
     }
@@ -1306,6 +1355,10 @@ private fun GitHubSyncDialog(
 private fun PasteAiPatchDialog(
     initialConfig: GitHubSyncConfig,
     initialText: String,
+    initialHint: String,
+    onReadSmartPatch: () -> PatchValidationResult.Valid?,
+    onOpenBrowserPatch: (String, String, String) -> Unit,
+    onOpenHelp: () -> Unit,
     onApplyAndPush: (GitHubSyncConfig, String, (GitHubPushResult) -> Unit) -> Unit,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit
@@ -1314,15 +1367,20 @@ private fun PasteAiPatchDialog(
     var branch by remember { mutableStateOf(initialConfig.branch) }
     var token by remember { mutableStateOf(initialConfig.token) }
     var patchText by remember { mutableStateOf(initialText) }
+    var clipHint by remember { mutableStateOf(initialHint) }
     var sending by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<GitHubPushResult?>(null) }
+
+    val validation = remember(patchText) {
+        if (patchText.isBlank()) null else UiSpecExporter.parseAndValidatePatch(patchText)
+    }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .heightIn(max = 640.dp),
+                .heightIn(max = 680.dp),
             shape = RoundedCornerShape(20.dp),
             color = AmoledSurface,
             border = BorderStroke(1.dp, AmoledBorder)
@@ -1331,44 +1389,153 @@ private fun PasteAiPatchDialog(
                 modifier = Modifier
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Применить ответ ИИ (JSON → GitHub)", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Применить ответ ИИ",
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = onOpenHelp, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Гид ?", color = EditBlue, fontSize = 12.sp)
+                    }
+                }
                 Text(
-                    "Вставьте JSON-блок от DeepSeek/Gemini/ChatGPT. Приложение отправит патч в репозиторий, GitHub Actions сам применит его и пересоберёт новый APK (без ПК и без API-ключей).",
+                    "Подставляется автоматически ТОЛЬКО чистый JSON-патч (инструкция и токены игнорируются).",
                     color = TextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
                 OutlinedTextField(
                     value = patchText,
-                    onValueChange = { patchText = it },
-                    label = { Text("Ответ ИИ (JSON-блок)") },
-                    minLines = 5,
-                    maxLines = 10,
+                    onValueChange = {
+                        patchText = it
+                        clipHint = ""
+                    },
+                    label = { Text("JSON-ответ ИИ") },
+                    placeholder = { Text("{\"summary\": ..., \"patches\": [...]}") },
+                    minLines = 4,
+                    maxLines = 8,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = repo,
-                    onValueChange = { repo = it },
-                    label = { Text("Репозиторий (owner/repo)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val found = onReadSmartPatch()
+                            if (found != null) {
+                                patchText = found.normalizedJson
+                                clipHint = ""
+                            } else {
+                                clipHint = "В буфере пока нет валидного JSON-патча."
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text("Вставить JSON", fontSize = 11.sp)
+                    }
+                    if (patchText.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { patchText = ""; result = null },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Очистить", fontSize = 11.sp, color = TextSecondary)
+                        }
+                    }
+                }
+
+                when (val v = validation) {
+                    is PatchValidationResult.Valid -> Text(
+                        "✓ Валидный патч (${v.patchCount} правок): ${v.summary}",
+                        color = SpotifyGreen,
+                        fontSize = 11.sp
+                    )
+                    is PatchValidationResult.Invalid -> Text(
+                        "✗ ${v.error}",
+                        color = DeleteRed,
+                        fontSize = 11.sp
+                    )
+                    null -> if (clipHint.isNotBlank()) {
+                        Text(clipHint, color = RevertAmber, fontSize = 11.sp)
+                    }
+                }
+
+                HorizontalDivider(color = AmoledBorder)
+                Text(
+                    "Способ 1 (проще, БЕЗ токена): откроется ваш GitHub в браузере прямо на создании ui_edits/patch_*.json — просто вставьте JSON и нажмите Commit.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
                 )
-                OutlinedTextField(
-                    value = branch,
-                    onValueChange = { branch = it },
-                    label = { Text("Ветка") },
-                    singleLine = true,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = repo,
+                        onValueChange = { repo = it },
+                        label = { Text("Форк (ник/chezokfi)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = branch,
+                        onValueChange = { branch = it },
+                        label = { Text("Ветка") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                OutlinedButton(
+                    enabled = validation is PatchValidationResult.Valid,
+                    onClick = {
+                        val valid = validation as? PatchValidationResult.Valid ?: return@OutlinedButton
+                        onOpenBrowserPatch(repo, branch, valid.normalizedJson)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (validation is PatchValidationResult.Valid) SpotifyGreen else AmoledBorder
+                    ),
                     modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Открыть GitHub в браузере (БЕЗ токена)",
+                        color = if (validation is PatchValidationResult.Valid) SpotifyGreen else TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                HorizontalDivider(color = AmoledBorder)
+                Text(
+                    "Способ 2 (в 1 тап прямо из приложения): нужен токен только для вашего форка.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
                 )
                 OutlinedTextField(
                     value = token,
                     onValueChange = { token = it },
-                    label = { Text("GitHub Token (contents/actions: write)") },
+                    label = { Text("GitHub Token (не для JSON!)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = { onOpenUrl("https://github.com/CHEZ0K/chezokfi/fork") },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("1. Сделать форк", color = EditBlue, fontSize = 11.sp)
+                    }
+                    TextButton(
+                        onClick = { onOpenUrl("https://github.com/settings/personal-access-tokens/new") },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("2. Создать токен", color = EditBlue, fontSize = 11.sp)
+                    }
+                }
 
                 result?.let { r ->
                     Text(
@@ -1392,7 +1559,7 @@ private fun PasteAiPatchDialog(
                     TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        enabled = !sending && patchText.isNotBlank(),
+                        enabled = !sending && validation is PatchValidationResult.Valid && token.isNotBlank(),
                         onClick = {
                             sending = true
                             result = null
@@ -1409,11 +1576,96 @@ private fun PasteAiPatchDialog(
                         if (sending) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AmoledBlack)
                         } else {
-                            Text("Отправить патч")
+                            Text("Отправить (токен)")
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HelpGuideDialog(
+    repo: String,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .heightIn(max = 640.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = AmoledSurface,
+            border = BorderStroke(1.dp, AmoledBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Как менять дизайн (для новичков)", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Программирование, ПК и платные API не нужны. Всё работает через бесплатный GitHub и любую нейросеть (DeepSeek / Gemini / ChatGPT).", color = TextSecondary, fontSize = 12.sp)
+
+                GuideStep("1", "Выберите элементы", "Включите «Удалить» или «Править», тапайте по кнопкам/тексту на экране и опишите, что поменять.")
+                GuideStep("2", "Отправьте файл нейросети", "Нажмите «Экспорт .md» → «Поделиться» и скиньте файл в бесплатный DeepSeek / Gemini / ChatGPT. В файле уже есть готовая инструкция и реальный код.")
+                GuideStep("3", "Скопируйте JSON-ответ ИИ", "Нейросеть вернёт блок с кодом JSON. Нажмите «Копировать» рядом с ним.")
+                GuideStep("4", "Сделайте свою копию (Fork) — 1 раз", "Откройте CHEZ0K/chezokfi на GitHub и нажмите Fork — у вас появится бесплатная личная копия вида ваш_ник/chezokfi. Вкладка Actions → зелёная кнопка «I understand... Enable them».")
+                GuideStep("5", "Соберите свой APK (2 варианта)", "• Без токена: в окне «Применить ответ ИИ» нажмите «Открыть GitHub в браузере» → вставьте скопированный JSON → нажмите Commit changes.\n• В 1 тап из приложения: 1 раз создайте fine-grained токен только для своего форка (права Contents: Read and write, Actions: Read and write) и сохраните его в окне патча.")
+                GuideStep("6", "Скачайте готовый APK", "GitHub сам проверит код (если ИИ ошибся — основной код НЕ сломается!) и через ~7 минут положит новый APK во вкладку Releases вашего форка.")
+                GuideStep("7", "Если не понравилось — откат", "Нажмите «Откатить последний патч» в меню редактора — соберётся предыдущая версия.")
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onOpenUrl("https://github.com/CHEZ0K/chezokfi/fork") }, modifier = Modifier.weight(1f)) {
+                        Text("Fork", fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { onOpenUrl("https://github.com/$repo/actions") }, modifier = Modifier.weight(1f)) {
+                        Text("Actions", fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { onOpenUrl("https://github.com/$repo/releases") }, modifier = Modifier.weight(1f)) {
+                        Text("Releases", fontSize = 11.sp)
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = SpotifyGreen, contentColor = AmoledBlack)
+                    ) {
+                        Text("Понятно")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideStep(number: String, title: String, body: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AmoledCard)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(SpotifyGreen.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(number, color = SpotifyGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(body, color = TextSecondary, fontSize = 11.sp)
         }
     }
 }
