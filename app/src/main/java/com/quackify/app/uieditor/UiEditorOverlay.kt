@@ -122,7 +122,8 @@ private enum class EditorDialog {
     GITHUB_SYNC,
     PASTE_PATCH,
     REVERT_PATCH,
-    HELP_GUIDE
+    HELP_GUIDE,
+    POST_UPDATE_CLEANUP
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -150,6 +151,14 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
     val queue = remember { mutableStateListOf<UiEditItem>().apply { addAll(store.loadQueue()) } }
     var selectedNode by remember { mutableStateOf<TreeNode?>(null) }
     val downStack = remember { mutableStateListOf<TreeNode>() }
+
+    LaunchedEffect(Unit) {
+        if (store.checkAndMarkAppUpdated(context, queue.isNotEmpty())) {
+            showMasks = false
+            store.setShowMasks(false)
+            activeDialog = EditorDialog.POST_UPDATE_CLEANUP
+        }
+    }
 
     var exportResult by remember { mutableStateOf<LocalExportResult?>(null) }
     var editTarget by remember { mutableStateOf<InspectedNodeInfo?>(null) }
@@ -753,6 +762,27 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     }
                 },
                 onDismiss = { activeDialog = EditorDialog.NONE }
+            )
+        }
+
+        EditorDialog.POST_UPDATE_CLEANUP -> {
+            PostUpdateCleanupDialog(
+                queueCount = queue.size,
+                onClearOld = {
+                    queue.clear()
+                    persistQueue()
+                    clearSelection()
+                    showMasks = false
+                    store.setShowMasks(false)
+                    activeDialog = EditorDialog.NONE
+                    showToast("Старые маски и очередь удалены")
+                },
+                onKeep = {
+                    showMasks = false
+                    store.setShowMasks(false)
+                    activeDialog = EditorDialog.NONE
+                    showToast("Очередь сохранена, маски скрыты")
+                }
             )
         }
     }
@@ -1768,6 +1798,49 @@ private fun RevertPatchDialog(
             }
         }
     }
+}
+
+@Composable
+private fun PostUpdateCleanupDialog(
+    queueCount: Int,
+    onClearOld: () -> Unit,
+    onKeep: () -> Unit
+) {
+    val delCountText = "$queueCount шт."
+    AlertDialog(
+        onDismissRequest = onKeep,
+        containerColor = AmoledSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        title = { Text("Приложение обновилось", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Превью-маски автоматически скрыты, чтобы не закрывать новый интерфейс.",
+                    color = TextPrimary,
+                    fontSize = 13.sp
+                )
+                Text(
+                    "Удалить старые задачи и правки из очереди ($delCountText) или оставить на случай, если что-то из них ещё нужно? Включить маски обратно или посмотреть список можно в меню редактора.",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onClearOld,
+                colors = ButtonDefaults.buttonColors(containerColor = DeleteRed, contentColor = Color.White)
+            ) {
+                Text("Удалить старые")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onKeep) {
+                Text("Оставить", color = TextPrimary)
+            }
+        }
+    )
 }
 
 @Composable

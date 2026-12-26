@@ -59,6 +59,27 @@ class UiEditorStore(context: Context) {
             .apply()
     }
 
+    /**
+     * Detects when the APK has been updated or rebuilt (including UI-patch rebuilds
+     * where versionCode stays the same, via `lastUpdateTime`).
+     * Returns true when we should auto-hide stale preview masks and offer to clear the old queue.
+     */
+    fun checkAndMarkAppUpdated(context: Context, hasExistingQueue: Boolean): Boolean {
+        val currentStamp = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            @Suppress("DEPRECATION")
+            val code = info.versionCode
+            "$code:${info.lastUpdateTime}"
+        }.getOrDefault("")
+        if (currentStamp.isBlank()) return false
+
+        val savedStamp = prefs.getString(KEY_APP_UPDATE_STAMP, "").orEmpty()
+        if (savedStamp == currentStamp) return false
+
+        prefs.edit().putString(KEY_APP_UPDATE_STAMP, currentStamp).apply()
+        return hasExistingQueue
+    }
+
     companion object {
         private const val PREFS_NAME = "quackify_ui_editor"
         private const val SECURE_PREFS_NAME = "quackify_ui_editor_secure"
@@ -73,5 +94,6 @@ class UiEditorStore(context: Context) {
         private const val KEY_GH_WORKFLOW = "gh_workflow"
         private const val KEY_GH_TOKEN = "gh_token"
         private const val KEY_GH_TRIGGER = "gh_trigger_workflow"
+        private const val KEY_APP_UPDATE_STAMP = "last_app_update_stamp"
     }
 }
