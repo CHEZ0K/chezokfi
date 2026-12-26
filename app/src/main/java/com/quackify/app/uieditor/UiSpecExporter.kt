@@ -321,7 +321,7 @@ object UiSpecExporter {
             appendLine(FENCE)
             appendLine("3. Строка `search` ОБЯЗАНА дословно символ-в-символ (без переписывания и изменения отступов!) и **уникально во всём файле** встречаться в коде. Всегда захватывай **5–8 строк контекста** вокруг (заголовок функции/`Row`/`Column`, `modifier`, соседние строки) — НЕ используй короткие шаблонные куски вроде `Column(modifier = Modifier.weight(1f)) {` или `AnimatedVisibility(visible = visible,`.")
             appendLine("4. Если несколько правок относятся к **одной и той же функции/блоку** — **ОБЪЕДИНЯЙ их в ОДИН патч** (не делай 2 пересекающихся `search`, иначе второй патч не найдёт изменённые первым строки!).")
-            appendLine("5. Не ломай компиляцию, скобки, импорты, воспроизведение и навигацию. Если нужен класс, которого нет в импортах фрагмента (например `FontFamily.Monospace`, `Locale.US`), пиши полное имя пакета (`androidx.compose.ui.text.font.FontFamily.Monospace`, `java.util.Locale.US`). При удалении блока аккуратно перераспредели отступы/padding (не забывай `top`).")
+            appendLine("5. Не ломай компиляцию, скобки, импорты, воспроизведение и навигацию. НЕ дублируй именованные аргументы в `copy(...)` и вызовах Composable (ошибка `Argument already passed`). Если нужен редкий класс, которого нет в импортах фрагмента, пиши полное имя пакета (например `androidx.compose.ui.text.font.FontFamily.Monospace`, `java.util.Locale.US`). При удалении блока аккуратно перераспредели отступы/padding (не забывай `top`).")
             appendLine("6. Разрешены только файлы из `app/src/`, `ui/src/` и `krespot-*/src/` (`.kt` / `.xml`).")
             appendLine()
             appendLine("## Контекст устройства")
@@ -449,6 +449,31 @@ object UiSpecExporter {
         val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
         val cleanBranch = branch.trim().ifBlank { "main" }
         return "https://github.com/$cleanRepo/upload/$cleanBranch/ui_edits"
+    }
+
+    fun buildRevertWorkflowUrl(repo: String): String {
+        val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
+        return "https://github.com/$cleanRepo/actions/workflows/revert-last-patch.yml"
+    }
+
+    fun buildSyncWorkflowUrl(repo: String): String {
+        val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
+        return "https://github.com/$cleanRepo/actions/workflows/sync-upstream.yml"
+    }
+
+    suspend fun fetchLastErrorMarkdown(repo: String, branch: String): String? = withContext(Dispatchers.IO) {
+        val cleanRepo = normalizeRepo(repo).ifBlank { "CHEZ0K/chezokfi" }
+        val cleanBranch = branch.trim().ifBlank { "main" }
+        val url = "https://raw.githubusercontent.com/$cleanRepo/$cleanBranch/ui_edits/last_error_for_ai.md"
+        try {
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                resp.body.string().takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun savePatchJsonToDownloads(context: Context, jsonContent: String): String? {

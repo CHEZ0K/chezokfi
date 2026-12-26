@@ -31,104 +31,29 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - name: Apply JSON patch to working tree (not pushed yet)
+      - name: Apply JSON patch + auto-imports to working tree
         id: patch
         env:
           INPUT_PATCH: ${{ github.event.inputs.patch_file }}
         run: |
-          python3 - <<'PY'
-          import glob, json, os, re, sys
-
-          patch_path = os.environ.get("INPUT_PATCH", "").strip()
-          if not patch_path:
-              files = sorted(glob.glob("ui_edits/patch_*.json"))
-              if not files:
-                  print("No patch_*.json files found.")
-                  sys.exit(0)
-              patch_path = files[-1]
-
-          if not os.path.exists(patch_path):
-              print(f"ERROR: Patch file not found: {patch_path}")
-              sys.exit(1)
-
-          allowed = re.compile(r"^(app|ui|krespot-[a-z]+)/src/.+\.(kt|xml)$")
-          with open(patch_path, "r", encoding="utf-8") as f:
-              data = json.load(f)
-
-          summary = " ".join(str(data.get("summary", "UI edits")).splitlines()).strip() or "UI edits"
-          summary = summary[:115]
-          patches = data.get("patches", [])
-          if not isinstance(patches, list) or not patches:
-              print("ERROR: 'patches' array is empty.")
-              sys.exit(1)
-
-          total = len(patches)
-          modified = []
-          applied = 0
-          skipped = []
-          originals = {}
-
-          for idx, p in enumerate(patches, start=1):
-              rel = str(p.get("file", "")).strip().replace("\\", "/")
-              search = p.get("search", "")
-              replace = p.get("replace", "")
-              if ".." in rel or not allowed.match(rel):
-                  skipped.append(f"#{idx} ({rel}): disallowed file path")
-                  continue
-              if not os.path.isfile(rel):
-                  skipped.append(f"#{idx} ({rel}): file does not exist")
-                  continue
-              if not search:
-                  skipped.append(f"#{idx} ({rel}): empty search snippet")
-                  continue
-
-              with open(rel, "r", encoding="utf-8") as tf:
-                  content = tf.read()
-              if rel not in originals:
-                  originals[rel] = content
-
-              count = content.count(search)
-              if count == 0:
-                  orig_count = originals[rel].count(search)
-                  if orig_count == 1:
-                      skipped.append(f"#{idx} ({rel}): overlapped with an earlier patch in same file")
-                  else:
-                      skipped.append(f"#{idx} ({rel}): search snippet not found (orig_count={orig_count})")
-                  continue
-              if count > 1:
-                  skipped.append(f"#{idx} ({rel}): search snippet matched {count} times (must be unique)")
-                  continue
-
-              new_content = content.replace(search, replace, 1)
-              with open(rel, "w", encoding="utf-8") as tf:
-                  tf.write(new_content)
-              applied += 1
-              print(f"Applied patch #{idx}/{total}: {rel}")
-              if rel not in modified:
-                  modified.append(rel)
-
-          print(f"\n=== PATCH REPORT: applied {applied}/{total}, skipped {len(skipped)} ===")
-          for s in skipped:
-              print(f"::warning::SKIPPED patch {s}")
-
-          if applied == 0:
-              print("::error::Ни один патч не применился! Проверьте список пропущенных патчей выше.")
-              sys.exit(1)
-
-          stats_suffix = f" ({applied}/{total} applied, {len(skipped)} skipped)" if skipped else f" ({applied}/{total})"
-          final_summary = f"{summary}{stats_suffix}"
-
-          mod_list_path = os.path.join(os.environ["RUNNER_TEMP"], "modified_files.txt")
-          with open(mod_list_path, "w", encoding="utf-8") as mf:
-              mf.write("\n".join(modified) + "\n")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write("applied=true\n")
-              out.write(f"summary<<EOF_SUMMARY\n{final_summary}\nEOF_SUMMARY\n")
-              out.write(f"patch_file={patch_path}\n")
-              out.write(f"applied_count={applied}\n")
-              out.write(f"skipped_count={len(skipped)}\n")
-          PY
+          set +e
+          python3 .github/scripts/patch_engine.py apply \
+            --mode single \
+            --patch-file "${INPUT_PATCH}" \
+            --mod-list "${RUNNER_TEMP}/modified_files.txt" \
+            --skipped-file "${RUNNER_TEMP}/skipped.json" \
+            --github-output "${GITHUB_OUTPUT}" \
+            --repo "${{ github.repository }}" \
+            --branch "${{ github.ref_name }}"
+          CODE=$?
+          set -e
+          if [ "$CODE" -eq 2 ]; then
+            echo "repair_ready=true" >> "$GITHUB_OUTPUT"
+            echo "applied=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$CODE" -ne 0 ]; then
+            exit "$CODE"
+          fi
 
       - name: Set up JDK 21 for compile check
         if: steps.patch.outputs.applied == 'true'
@@ -145,18 +70,48 @@ jobs:
       - name: Verify patch compiles cleanly before touching main
         id: compile_check
         if: steps.patch.outputs.applied == 'true'
+        continue-on-error: true
         run: |
-          ./gradlew :ui:compileReleaseKotlin :app:compileStandardReleaseKotlin :app:processStandardReleaseResources --stacktrace
+          set -o pipefail
+          ./gradlew :ui:compileReleaseKotlin :app:compileStandardReleaseKotlin :app:processStandardReleaseResources --stacktrace 2>&1 | tee "${RUNNER_TEMP}/gradle_compile.log"
 
-      - name: Commit and push validated patch to main
+      - name: Generate AI repair prompt (ui_edits/last_error_for_ai.md) on failure
+        id: repair_gen
+        if: steps.patch.outputs.repair_ready == 'true' || steps.compile_check.outcome == 'failure'
+        run: |
+          python3 .github/scripts/patch_engine.py report-error \
+            --gradle-log "${RUNNER_TEMP}/gradle_compile.log" \
+            --skipped-file "${RUNNER_TEMP}/skipped.json" \
+            --title "Ошибка применения или компиляции UI-патча" \
+            --repo "${{ github.repository }}" \
+            --branch "${{ github.ref_name }}"
+          git checkout -- . ':!ui_edits/last_error_for_ai.md' || true
+          git config user.name "chezokfi-ui-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ui_edits/last_error_for_ai.md
+          if ! git diff --cached --quiet; then
+            git commit -m "ui-repair: save last_error_for_ai.md for AI self-fix"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
+          echo "::error::Патч не прошёл проверку — main остался чистым! Готовый промпт починки сохранён в ui_edits/last_error_for_ai.md (нажмите «Починить ошибку с ИИ» в приложении)."
+          exit 1
+
+      - name: Commit validated patch + archive module to ui_edits/active/
         if: steps.patch.outputs.applied == 'true' && steps.compile_check.outcome == 'success'
         env:
           PATCH_SUMMARY: ${{ steps.patch.outputs.summary }}
+          PATCH_FILE: ${{ steps.patch.outputs.patch_file }}
         run: |
           set -euo pipefail
+          python3 .github/scripts/patch_engine.py archive --patch-file "${PATCH_FILE}"
           git config user.name "chezokfi-ui-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           xargs -d '\n' -r git add -- < "${RUNNER_TEMP}/modified_files.txt"
+          git add ui_edits/active/ 2>/dev/null || true
+          if [ -f ui_edits/last_error_for_ai.md ]; then
+            git rm -f ui_edits/last_error_for_ai.md
+          fi
           if git diff --cached --quiet; then
             echo "No effective source changes to commit."
             exit 0
@@ -171,8 +126,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh workflow run build.yml --ref "${{ github.ref_name }}" -f flavor=standard -f build_type=release -f create_draft=false
-
-      - name: Report rejected patch (main kept clean)
-        if: failure() && steps.compile_check.outcome == 'failure'
-        run: |
-          echo "::error::Патч не прошёл проверку компиляции и НЕ был применён к ветке main. Основной код и APK остались рабочими."

@@ -368,6 +368,24 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                         panelExpanded = false
                         activeDialog = EditorDialog.REVERT_PATCH
                     },
+                    onRepairLastError = {
+                        panelExpanded = false
+                        if (!exporting) {
+                            exporting = true
+                            showToast("Проверяю последнюю ошибку на GitHub...")
+                            val cfg = store.loadGitHubConfig()
+                            scope.launch {
+                                val errMd = UiSpecExporter.fetchLastErrorMarkdown(cfg.repo, cfg.branch)
+                                exporting = false
+                                if (errMd == null) {
+                                    showToast("Активных ошибок нет — последняя сборка чистая!")
+                                } else {
+                                    exportResult = UiSpecExporter.exportLocally(context, errMd)
+                                    activeDialog = EditorDialog.EXPORT_RESULT
+                                }
+                            }
+                        }
+                    },
                     onOpenHelp = {
                         panelExpanded = false
                         activeDialog = EditorDialog.HELP_GUIDE
@@ -826,6 +844,7 @@ private fun EditorControlPanel(
     onOpenPastePatch: () -> Unit,
     onOpenGitHub: () -> Unit,
     onOpenRevert: () -> Unit,
+    onRepairLastError: () -> Unit,
     onOpenHelp: () -> Unit,
     onClearMasks: () -> Unit,
     onClose: () -> Unit
@@ -900,6 +919,7 @@ private fun EditorControlPanel(
             ActionRow("Экспорт .md (с реальным кодом)", TextPrimary, onExportLocal)
             ActionRow("Применить ответ ИИ (JSON → GitHub)", SpotifyGreen, onOpenPastePatch)
             ActionRow("Отправить .md на GitHub", EditBlue, onOpenGitHub)
+            ActionRow("Починить ошибку с ИИ", RevertAmber, onRepairLastError)
             ActionRow("Откатить последний патч", RevertAmber, onOpenRevert)
             ActionRow("Как собрать? (гид)", TextSecondary, onOpenHelp)
             ActionRow("Сбросить маски и очередь", DeleteRed, onClearMasks)
@@ -1479,7 +1499,7 @@ private fun GitHubSyncDialog(
                     TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        enabled = !sending,
+                        enabled = !sending && token.isNotBlank(),
                         onClick = {
                             sending = true
                             result = null
@@ -1897,14 +1917,14 @@ private fun HelpGuideDialog(
                 GuideStep("4", "Сделайте свою копию (Fork) — 1 раз", "Откройте CHEZ0K/chezokfi на GitHub и нажмите Fork — у вас появится бесплатная личная копия вида ваш_ник/chezokfi. Вкладка Actions → зелёная кнопка «I understand... Enable them».")
                 GuideStep("5", "Соберите свой APK (2 варианта)", "• Без токена: в окне «Применить ответ ИИ» нажмите «Открыть GitHub в браузере» → вставьте скопированный JSON → нажмите Commit changes.\n• В 1 тап из приложения: 1 раз создайте fine-grained токен только для своего форка (права Contents: Read and write, Actions: Read and write) и сохраните его в окне патча.")
                 GuideStep("6", "Скачайте готовый APK", "GitHub сам проверит код (если ИИ ошибся — основной код НЕ сломается!) и через ~7 минут положит новый APK во вкладку Releases вашего форка.")
-                GuideStep("7", "Если не понравилось — откат", "Нажмите «Откатить последний патч» в меню редактора — соберётся предыдущая версия.")
+                GuideStep("7", "Обновление базы и откат", "• Когда выйдет новая версия базы CHEZ0K/chezokfi — запустите «Sync Base & Replay My UI» в Actions, чтобы обновить приложение и сохранить все свои UI-патчи.\n• Если патч сломал компиляцию — нажмите «Починить ошибку с ИИ» и скиньте готовый файл в DeepSeek.\n• Для отмены — «Откатить последний патч» (работает и БЕЗ токена в браузере!).")
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onOpenUrl("https://github.com/CHEZ0K/chezokfi/fork") }, modifier = Modifier.weight(1f)) {
                         Text("Fork", fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { onOpenUrl("https://github.com/$repo/actions") }, modifier = Modifier.weight(1f)) {
-                        Text("Actions", fontSize = 11.sp)
+                    OutlinedButton(onClick = { onOpenUrl(UiSpecExporter.buildSyncWorkflowUrl(repo)) }, modifier = Modifier.weight(1f)) {
+                        Text("Sync UI", fontSize = 11.sp)
                     }
                     OutlinedButton(onClick = { onOpenUrl("https://github.com/$repo/releases") }, modifier = Modifier.weight(1f)) {
                         Text("Releases", fontSize = 11.sp)
@@ -2000,6 +2020,24 @@ private fun RevertPatchDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = { onOpenUrl(UiSpecExporter.buildRevertWorkflowUrl(repo)) },
+                    border = BorderStroke(1.dp, RevertAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Откатить в браузере (БЕЗ токена · Run workflow)",
+                        color = RevertAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                HorizontalDivider(color = AmoledBorder)
+                Text(
+                    "Или в 1 тап прямо из приложения (нужен токен):",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
                 OutlinedTextField(
                     value = token,
                     onValueChange = { token = it },
@@ -2026,7 +2064,7 @@ private fun RevertPatchDialog(
                     TextButton(onClick = onDismiss) { Text("Закрыть", color = TextSecondary) }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        enabled = !sending,
+                        enabled = !sending && token.isNotBlank(),
                         onClick = {
                             sending = true
                             result = null
