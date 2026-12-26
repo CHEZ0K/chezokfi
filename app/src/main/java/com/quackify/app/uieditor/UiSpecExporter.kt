@@ -28,11 +28,18 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+data class DuplicateHit(
+    val signatureLine: String,
+    val otherLines: List<Int>,
+    val extraSnippets: List<CodeSnippet>
+)
+
 data class CodeSnippet(
     val location: SourceLocation,
     val startLine: Int,
     val endLine: Int,
-    val code: String
+    val code: String,
+    val duplicateHit: DuplicateHit? = null
 )
 
 sealed class PatchValidationResult {
@@ -43,7 +50,29 @@ sealed class PatchValidationResult {
 object UiSpecExporter {
 
     private const val FENCE = "```"
-    private const val SNIPPET_RADIUS = 32
+    private const val SNIPPET_RADIUS = 60
+    private const val DUP_SNIPPET_RADIUS = 18
+    private const val MAX_IMPORT_LINES = 220
+    private const val MAX_DUP_SNIPPETS = 2
+    private val BOILERPLATE_PREFIXES = listOf(
+        "modifier =",
+        "style =",
+        "contentAlignment =",
+        "horizontalArrangement =",
+        "verticalAlignment =",
+        ".fillMaxWidth",
+        ".fillMaxSize",
+        ".padding(",
+        ".clip(",
+        ".background(",
+        ".height(",
+        ".width(",
+        ".size(",
+        "color =",
+        "fontSize =",
+        "fontWeight =",
+        "return "
+    )
     private val ALLOWED_PATH_REGEX = Regex("""^(app|ui|krespot-[a-z]+)/src/.+\.(kt|xml)$""")
     private val FENCED_JSON_REGEX = Regex("""```(?:json)?\s*([\s\S]*?)```""", setOf(RegexOption.IGNORE_CASE))
 
@@ -75,6 +104,7 @@ object UiSpecExporter {
 
         val snippetsByItemId = HashMap<String, List<CodeSnippet>>()
         val locationsByItemId = HashMap<String, List<SourceLocation>>()
+        val importsByFile = LinkedHashMap<String, String>()
 
         for (item in items) {
             val locs = SourceMapIndex.resolve(context, item.node)
@@ -83,10 +113,15 @@ object UiSpecExporter {
             for (loc in locs.take(3)) {
                 val lines = fetchRepoFileLines(repo, branch, loc.file) ?: continue
                 if (lines.isEmpty()) continue
+                if (!importsByFile.containsKey(loc.file)) {
+                    val imports = extractImportsBlock(lines)
+                    if (imports.isNotBlank()) importsByFile[loc.file] = imports
+                }
                 val startIdx = (loc.line - 1 - SNIPPET_RADIUS).coerceAtLeast(0)
                 val endIdx = (loc.line - 1 + SNIPPET_RADIUS).coerceAtMost(lines.lastIndex)
                 val code = lines.subList(startIdx, endIdx + 1).joinToString("\n")
-                snippets.add(CodeSnippet(loc, startIdx + 1, endIdx + 1, code))
+                val dupHit = findDuplicateBlocks(lines, loc, startIdx + 1, endIdx + 1)
+                snippets.add(CodeSnippet(loc, startIdx + 1, endIdx + 1, code, dupHit))
             }
             snippetsByItemId[item.id] = snippets
         }
@@ -96,12 +131,74 @@ object UiSpecExporter {
             items = items,
             repo = repo,
             branch = branch,
+            importsByFile = importsByFile,
             locationsByItemId = locationsByItemId,
             snippetsByItemId = snippetsByItemId,
             screenWidthPx = screenWidthPx,
             screenHeightPx = screenHeightPx,
             density = density
         )
+    }
+
+    private fun extractImportsBlock(lines: List<String>): String {
+        val result = mutableListOf<String>()
+        var started = false
+        for (line in lines.take(MAX_IMPORT_LINES)) {
+            val t = line.trim()
+            if (t.startsWith("package ") || t.startsWith("import ")) {
+                started = true
+                result.add(line)
+            } else if (started && t.isEmpty()) {
+                continue
+            } else if (started) {
+                break
+            }
+        }
+        return result.joinToString("\n").trim()
+    }
+
+    private fun findDuplicateBlocks(
+        lines: List<String>,
+        loc: SourceLocation,
+        snippetStartLine: Int,
+        snippetEndLine: Int
+    ): DuplicateHit? {
+        val targetIdx = (loc.line - 1).coerceIn(0, lines.lastIndex)
+        val probeIndices = listOf(targetIdx, targetIdx - 1, targetIdx + 1)
+            .filter { it in lines.indices }
+
+        var bestSig = ""
+        var bestOtherLines = emptyList<Int>()
+        for (idx in probeIndices) {
+            val t = lines[idx].trim()
+            if (t.length < 14) continue
+            if (t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) continue
+            if (BOILERPLATE_PREFIXES.any { t.startsWith(it) }) continue
+            val allMatches = mutableListOf<Int>()
+            for (i in lines.indices) {
+                if (lines[i].trim() == t) allMatches.add(i + 1)
+            }
+            if (allMatches.size in 2..6) {
+                val others = allMatches.filter { it < snippetStartLine || it > snippetEndLine }
+                if (others.isNotEmpty() && (bestOtherLines.isEmpty() || others.size < bestOtherLines.size)) {
+                    bestSig = t
+                    bestOtherLines = others
+                }
+            }
+        }
+        if (bestOtherLines.isEmpty()) return null
+
+        val extras = bestOtherLines.take(MAX_DUP_SNIPPETS).map { dupLine ->
+            val s = (dupLine - 1 - DUP_SNIPPET_RADIUS).coerceAtLeast(0)
+            val e = (dupLine - 1 + DUP_SNIPPET_RADIUS).coerceAtMost(lines.lastIndex)
+            CodeSnippet(
+                location = loc.copy(line = dupLine, note = "Похожий дубликат"),
+                startLine = s + 1,
+                endLine = e + 1,
+                code = lines.subList(s, e + 1).joinToString("\n")
+            )
+        }
+        return DuplicateHit(bestSig, bestOtherLines, extras)
     }
 
     private fun fetchRepoFileLines(repo: String, branch: String, filePath: String): List<String>? {
@@ -126,6 +223,7 @@ object UiSpecExporter {
         items: List<UiEditItem>,
         repo: String,
         branch: String,
+        importsByFile: Map<String, String>,
         locationsByItemId: Map<String, List<SourceLocation>>,
         snippetsByItemId: Map<String, List<CodeSnippet>>,
         screenWidthPx: Int,
@@ -171,6 +269,17 @@ object UiSpecExporter {
             appendLine("- Дата: $now")
             appendLine()
 
+            if (importsByFile.isNotEmpty()) {
+                appendLine("## Импорты затронутых файлов")
+                importsByFile.forEach { (filePath, imports) ->
+                    appendLine("Файл: `$filePath`")
+                    appendLine("${FENCE}kotlin")
+                    appendLine(imports)
+                    appendLine(FENCE)
+                }
+                appendLine()
+            }
+
             fun appendLocationsAndSnippets(item: UiEditItem) {
                 val locs = locationsByItemId[item.id].orEmpty()
                 if (locs.isNotEmpty()) {
@@ -190,6 +299,17 @@ object UiSpecExporter {
                         appendLine("${FENCE}kotlin")
                         appendLine(sn.code)
                         appendLine(FENCE)
+                        sn.duplicateHit?.let { dup ->
+                            val linesList = dup.otherLines.joinToString(", ")
+                            appendLine("  > ⚠️ **ВНИМАНИЕ (дубликаты в `${sn.location.file}`):** строка `${dup.signatureLine}` встречается также на строках **$linesList**. Чтобы патч прошёл проверку уникальности, обязательно включай в `search` уникальный заголовок `Row`/`Column` или соседние строки (при желании поправь оба места отдельными патчами).")
+                            dup.extraSnippets.forEach { dsn ->
+                                val dlink = "https://github.com/$repo/blob/$branch/${dsn.location.file}#L${dsn.startLine}-L${dsn.endLine}"
+                                appendLine("  Похожий дубликат: `${dsn.location.file}` (строки ${dsn.startLine}–${dsn.endLine}) — $dlink")
+                                appendLine("${FENCE}kotlin")
+                                appendLine(dsn.code)
+                                appendLine(FENCE)
+                            }
+                        }
                     }
                 }
             }
