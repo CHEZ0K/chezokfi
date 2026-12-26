@@ -372,13 +372,13 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                         panelExpanded = false
                         if (!exporting) {
                             exporting = true
-                            showToast("Проверяю последнюю ошибку на GitHub...")
                             val cfg = store.loadGitHubConfig()
+                            showToast("Проверяю ошибки в ${cfg.repo}...")
                             scope.launch {
                                 val errMd = UiSpecExporter.fetchLastErrorMarkdown(cfg.repo, cfg.branch)
                                 exporting = false
                                 if (errMd == null) {
-                                    showToast("Активных ошибок нет — последняя сборка чистая!")
+                                    showToast("В ${cfg.repo} ошибок нет — последняя сборка чистая (или укажите ваш UI-форк).")
                                 } else {
                                     exportResult = UiSpecExporter.exportLocally(context, errMd)
                                     activeDialog = EditorDialog.EXPORT_RESULT
@@ -730,6 +730,8 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     UiSpecExporter.extractCleanPatchForAutoPaste(clip)
                 },
                 onOpenBrowserPatch = { repo, branch, normalizedJson ->
+                    val current = store.loadGitHubConfig()
+                    store.saveGitHubConfig(current.copy(repo = repo, branch = branch))
                     UiSpecExporter.copyToClipboard(context, "chezokfi_patch.json", normalizedJson)
                     showToast("Чистый JSON скопирован — вставьте его в GitHub и нажмите Commit!")
                     runCatching {
@@ -738,6 +740,8 @@ fun QuackifyUiEditorOverlay(modifier: Modifier = Modifier) {
                     }
                 },
                 onSaveJsonAndUpload = { repo, branch, normalizedJson ->
+                    val current = store.loadGitHubConfig()
+                    store.saveGitHubConfig(current.copy(repo = repo, branch = branch))
                     val savedName = UiSpecExporter.savePatchJsonToDownloads(context, normalizedJson)
                     UiSpecExporter.copyToClipboard(context, "chezokfi_patch.json", normalizedJson)
                     if (savedName != null) {
